@@ -98,16 +98,20 @@ body {
 }
 
 /* ==========================================
-   1. Top Navigation Bar
+   1. Top Navigation Bar (全自动弹性换行，永不截断内容)
    ========================================== */
 .top-nav {
-  height: 56px;
+  min-height: 54px;
+  height: auto;
   background: var(--bg-header);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  padding: 0 16px;
+  row-gap: 6px;
+  column-gap: 10px;
+  padding: 6px 14px;
   z-index: 30;
   flex-shrink: 0;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
@@ -117,12 +121,16 @@ body {
 
 .nav-left {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  flex-shrink: 0;
+  row-gap: 6px;
+  column-gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: visible;
 }
 
-@media (max-width: 1440px) {
+@media (max-width: 1520px) {
   .brand-sub {
     display: none;
   }
@@ -131,37 +139,42 @@ body {
 .brand-logo {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   cursor: pointer;
   text-decoration: none;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .logo-badge {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   background: linear-gradient(135deg, #eff6ff, #f3e8ff);
   border: 1px solid #bfdbfe;
   border-radius: var(--radius-sm);
-  font-size: 18px;
+  font-size: 16px;
+  flex-shrink: 0;
 }
 
 .brand-text {
   display: flex;
   flex-direction: column;
+  white-space: nowrap;
 }
 
 .brand-main {
   font-family: var(--font-mono);
   font-weight: 800;
-  font-size: 15px;
-  letter-spacing: 0.5px;
+  font-size: 14.5px;
+  letter-spacing: 0.4px;
   color: #0f172a;
   display: flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
 }
 
 .edition-tag {
@@ -172,171 +185,96 @@ body {
   color: #2563eb;
   border: 1px solid #bfdbfe;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .brand-sub {
   font-size: 11px;
   color: var(--text-muted);
+  white-space: nowrap;
 }
 
 /* Prominent Market Date & Time Indicator */
 .market-datetime-pill {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   background: #f8fafc;
   border: 1px solid var(--border-medium);
-  padding: 4px 12px;
+  padding: 4px 10px;
   border-radius: 6px;
   font-size: 12px;
-  min-width: 0;
+  flex-shrink: 0;
   white-space: nowrap;
 }
 
-/* 头部动态弹性自适应（兼容 1080p 125%/150% 缩放、笔记本与小屏） */
-.nav-left {
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-}
-
-.market-datetime-pill {
-  flex-shrink: 1;
-}
-
 .macro-compass-pill {
-  flex-shrink: 2;
-  min-width: 0;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.compass-text {
+  white-space: nowrap;
 }
 
 .nav-metrics {
-  flex-shrink: 1;
-  min-width: 0;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .nav-right {
   flex-shrink: 0;
   margin-left: auto;
+  white-space: nowrap;
 }
 
-/* 宽屏过渡档 (< 1720px): 隐藏次要文本标签 */
-@media (max-width: 1720px) {
+/* 中宽屏 (< 1680px): 仅隐藏冗余“行情基准”前缀字样，其余内容全部完整展示 */
+@media (max-width: 1680px) {
   .market-datetime-pill .dt-label {
     display: none;
   }
 }
 
-/* 中等视口档 (< 1560px): 压缩时间胶囊与罗盘 */
-@media (max-width: 1560px) {
+/* 中等视口 (< 1480px): 适度微调间距与字号，自动折行时所有模块完整可读、绝不省略截断 */
+@media (max-width: 1480px) {
   .top-nav {
-    padding: 0 12px;
+    padding: 6px 10px;
+    column-gap: 8px;
   }
   .nav-left {
-    gap: 8px;
+    column-gap: 8px;
   }
   .market-datetime-pill {
-    gap: 6px;
     padding: 3px 8px;
     font-size: 11.5px;
-  }
-  .compass-text {
-    max-width: 180px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .nav-metrics {
-    gap: 10px;
-    padding: 4px 10px;
-  }
-}
-
-/* 紧凑档 (< 1420px): 隐藏次要统计与罗盘文字，优先保留核心指标与添加按钮 */
-@media (max-width: 1420px) {
-  .brand-sub {
-    display: none;
-  }
-  .nav-tab-btn {
-    padding: 0 8px;
-    font-size: 11.5px;
-  }
-  .macro-compass-pill {
-    padding: 4px 6px;
-  }
-  .compass-text {
-    max-width: 110px;
   }
   .nav-metrics {
     gap: 8px;
     padding: 4px 8px;
   }
   .metric-item span:first-child {
-    font-size: 10.5px;
+    font-size: 11px;
   }
   .metric-val {
     font-size: 12.5px;
   }
-  /* 隐藏平盘统计，腾挪空间给涨跌与标的数 */
-  .nav-metrics .metric-item:nth-of-type(4),
-  .nav-metrics .metric-divider:nth-of-type(3) {
-    display: none;
-  }
 }
 
-/* 极小屏幕/高缩放档 (< 1260px): 时间胶囊紧凑化、罗盘图标化、保留添加按钮 */
-@media (max-width: 1260px) {
+/* 小屏幕/窄分屏 (< 1024px): 更紧凑间距，仍保持所有核心胶囊、指标与按钮完整可见 */
+@media (max-width: 1024px) {
   .top-nav {
-    padding: 0 8px;
+    padding: 6px 8px;
   }
   .brand-main {
     font-size: 13.5px;
   }
-  .main-nav-tabs {
-    margin-left: 4px;
-    padding: 2px;
-  }
   .nav-tab-btn {
-    padding: 0 6px;
-    font-size: 11px;
-    gap: 4px;
-  }
-  .market-datetime-pill {
-    padding: 3px 6px;
-    font-size: 11px;
-  }
-  .market-datetime-pill .pulse-dot {
-    display: none;
-  }
-  .compass-text {
-    display: none;
-  }
-  .macro-compass-pill {
-    padding: 4px 6px;
-  }
-  .nav-metrics {
-    gap: 6px;
-    padding: 3px 6px;
-  }
-  .metric-divider {
-    display: none;
+    padding: 0 8px;
+    font-size: 11.5px;
   }
   .nav-right .btn-primary {
     padding: 0 10px;
     font-size: 11.5px;
-  }
-}
-
-/* 超窄逻辑宽度 (< 1080px): 仅显示关键上涨/下跌数，确保添加按钮绝对可见 */
-@media (max-width: 1080px) {
-  .nav-metrics .metric-item:nth-of-type(1),
-  .nav-metrics .metric-divider:nth-of-type(1) {
-    display: none;
-  }
-  .edition-tag {
-    display: none;
-  }
-  .market-datetime-pill #market-full-datetime {
-    display: none;
   }
 }
 

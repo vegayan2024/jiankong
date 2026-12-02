@@ -140,19 +140,24 @@ class MacroCompassEngine:
 
     def get_summary_pill_text(self) -> str:
         """
-        生成给顶部胶囊 Badge 展示的高信息密度单行摘要
+        生成给顶部胶囊 Badge 展示的单行风格摘要（仅展示真实实时盘中计算结果，
+        避免与下方「A股短线情绪温度」名称冲突或用静态 P 值误导）。
         """
-        sent = self.cached_state.get("sentiment", {})
         mc = self.cached_state.get("market_cap_style", {})
         gv = self.cached_state.get("growth_value_style", {})
-        
-        icon = sent.get("icon", "❄️")
-        p_val = sent.get("p_value", 16.6)
-        zone = sent.get("zone", "低温")
+        ah = self.cached_state.get("southbound_ah", {})
+
         mc_bias = mc.get("bias", "小盘")
         gv_bias = gv.get("bias", "价值")
-        
-        return f"{icon}情绪:{zone}({p_val}) | 风格:{mc_bias}+{gv_bias}"
+        spread = mc.get("intraday_spread")
+        ah_idx = ah.get("ah_premium_index")
+
+        parts = [f"风格:{mc_bias}+{gv_bias}"]
+        if spread is not None:
+            parts.append(f"小-大:{spread:+.2f}%")
+        elif ah_idx:
+            parts.append(f"AH:{ah_idx:.1f}")
+        return " | ".join(parts)
 
     def get_full_status(self) -> Dict[str, Any]:
         return {
