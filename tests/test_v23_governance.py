@@ -180,3 +180,64 @@ def test_p1_history_endpoint_passes_non_null_prev_trade_date():
         res = asyncio.run(ws.get_stock_history_endpoint("600519.SH"))
     assert res["status"] == "success"
     assert captured["prev_trade_date"] == "2026-12-01"
+
+
+def test_p2_health_monitor_and_api_endpoint():
+    """P2: HealthMonitor 状态跃迁与 GET /api/health 端点契约验证"""
+    from scripts.health_monitor import HealthMonitor
+    import scripts.web_server as ws
+
+    hm = HealthMonitor()
+    hm.record_success("tencent_quotes", latency_ms=120.5, meta={"fetched": 190})
+    snap1 = hm.get_snapshot(watchlist_total=200, quotes_cached=190, ws_connections=2)
+    assert snap1["status"] == "healthy"
+    assert snap1["quotes"]["coverage_pct"] == 95.0
+    assert snap1["quotes"]["missing_count"] == 10
+    assert snap1["sources"]["tencent_quotes"]["status"] == "ok"
+
+    # 连续 3 次错误触发 error 状态并使总体降级为 degraded
+    for i in range(3):
+        hm.record_error("cninfo_announcements", f"timeout #{i}")
+    snap2 = hm.get_snapshot(watchlist_total=200, quotes_cached=190)
+    assert snap2["sources"]["cninfo_announcements"]["status"] == "error"
+    assert snap2["status"] == "degraded"
+
+    # 验证真实路由可正常执行返回结构
+    api_snap = asyncio.run(ws.get_system_health())
+    assert api_snap["status"] in ("healthy", "degraded")
+    assert "quotes" in api_snap and "runtime" in api_snap and "sources" in api_snap
+
+
+def test_p2_aihot_save_cache_does_not_overwrite_tracked_web_dir():
+    """P2: aihot_engine.save_cache() 仅写 scratch/，不触碰受 Git 追踪的 web/industry_*.json"""
+    from scripts import aihot_engine as ae_mod
+
+    web_news = ROOT_DIR / "web" / "industry_news.json"
+    orig_mtime = web_news.stat().st_mtime_ns if web_news.exists() else None
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp_news = Path(td) / "news.json"
+        tmp_daily = Path(td) / "daily.json"
+        with patch.object(ae_mod, "CACHE_NEWS_PATH", tmp_news), \
+             patch.object(ae_mod, "CACHE_DAILY_PATH", tmp_daily):
+            eng = ae_mod.AIHOTEngine.__new__(ae_mod.AIHOTEngine)
+            eng.news_cache = [{"title": "测试条目"}]
+            eng.daily_cache = {"date": "2026-12-02", "briefs": []}
+            eng.save_cache()
+        assert tmp_news.exists() and tmp_daily.exists()
+
+    if orig_mtime is not None:
+        assert web_news.stat().st_mtime_ns == orig_mtime
+
+
+def test_p2_cninfo_dynamic_year_and_https():
+    """P2: cninfo_client 使用 HTTPS 端点且时序评估动态使用当前年份"""
+    from datetime import datetime
+    from scripts.cninfo_client import QUERY_URL, CNINFOClient
+
+    assert QUERY_URL.startswith("https://")
+    client = CNINFOClient.__new__(CNINFOClient)
+    this_year = datetime.now().year
+    ev = client.evaluate_time_proximity(f"{this_year - 1}-05-01")
+    assert ev["deltaYears"] == 1
+    assert ev["rating"] == "high"

@@ -41,9 +41,9 @@ logger = logging.getLogger("CNINFOClient")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
 DOWNLOAD_BASE = "https://static.cninfo.com.cn/"
-NOTICE_URL = "http://www.cninfo.com.cn/new/commonUrl?url=disclosure/list/notice"
-TOP_SEARCH_URL = "http://www.cninfo.com.cn/new/information/topSearch/query"
-QUERY_URL = "http://www.cninfo.com.cn/new/hisAnnouncement/query"
+NOTICE_URL = "https://www.cninfo.com.cn/new/commonUrl?url=disclosure/list/notice"
+TOP_SEARCH_URL = "https://www.cninfo.com.cn/new/information/topSearch/query"
+QUERY_URL = "https://www.cninfo.com.cn/new/hisAnnouncement/query"
 EARLIEST_DATE = "2001-01-01"
 
 USER_AGENTS = [
@@ -252,7 +252,7 @@ class CNINFOClient:
         T2: 3~8年 (高结构价值，量化需校准)
         T3: >8年 (基因溯源与历史锚点)
         """
-        current_year = 2026
+        current_year = datetime.now().year
         ipo_year = current_year
         if ipo_date_str:
             try:

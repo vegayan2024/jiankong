@@ -1,10 +1,10 @@
-# QUANT RADAR (Jiankong) v2.2.0 系统技术体检报告与架构实施规范
+# QUANT RADAR (Jiankong) v2.3.0 系统技术体检报告与架构实施规范
 > **Technical Health & Architectural Implementation Audit Report**  
 > **适用对象**：量化研究员、AI 审查智能体 (Reviewer & Audit Agents)、系统架构师、金融软件工程师  
 > **项目仓库**：`https://github.com/vegayan2024/jiankong.git`  
-> **系统版本**：v2.2.0 (Commit `2e147a2`)  
-> **最后审计时间**：2026-11-06 (UTC+8)  
-> **服务端点**：`http://127.0.0.1:8765` | WebSocket: `ws://127.0.0.1:8765/ws/live`
+> **系统版本**：v2.3.0（覆盖 11 月 KLineChart/问财/龙头/情绪/CYQ 演进 + V2.3 阶段一~三治理）  
+> **最后审计时间**：2026-12-02 (UTC+8)  
+> **服务端点**：`http://127.0.0.1:8765` | 健康中心: `GET /api/health` | WebSocket: `ws://127.0.0.1:8765/ws/live`
 
 ---
 
@@ -76,13 +76,13 @@ flowchart TB
 
 | 模块源码路径 | 核心类 / 核心函数 | 架构职责与关键技术约束 |
 | :--- | :--- | :--- |
-| [web_server.py](file:///c:/ai/antigravity/jiankong/scripts/web_server.py) | `FastAPI app`<br>`fetch_quotes()`<br>`BoundedIdSet` | HTTP API 网关、WebSocket 真长连接推送、切片拉取、**严格 FIFO 去重防冷门挤压**、**A/H 标的单票预警状态机动态分派**、进程白名单安全回收 |
-| [stock_history_provider.py](file:///c:/ai/antigravity/jiankong/scripts/stock_history_provider.py) | `get_kline_cached()`<br>`get_stock_history_and_valuation()`<br>`em_get()`<br>`KlineCache` | 历史 K 线与估值时序管理、**除权漂移同日对齐校验**、**除权首日跨周期联动失效 (日K主裁判/月K周K连带清空)**、**令牌桶锁内超时快速失败**、SQLite WAL 存储 |
-| [market_session.py](file:///c:/ai/antigravity/jiankong/scripts/market_session.py) | `get_market_session()`<br>`get_hk_session()`<br>`is_trading_day()`<br>`HK_HALF_DAYS` | **A/H 跨市场双时钟状态机**、港股细分时段（POS申报/POS阻断/CAS竞价）、**港股法定半日市（除夕/平安夜12:10闭市）**、港股独立法定休市日历 |
-| [macro_compass.py](file:///c:/ai/antigravity/jiankong/scripts/macro_compass.py) | `MacroCompassEngine`<br>`calculate_macro_compass()` | **大小盘风格罗盘（国证2000 vs 沪深300）**、股债利差、成长/价值轮动、AH溢价指数直连追踪 |
-| [alert_engine.py](file:///c:/ai/antigravity/jiankong/scripts/alert_engine.py) | `evaluate_and_gate()`<br>`evaluate_stock()`<br>`load_rules()` | **四级门限预警引擎**（**A/H 混排单票状态机动态隔离**、零值异常过滤、多条件算子、冷却与防轰炸拦截） |
-| [watchlist_manager.py](file:///c:/ai/antigravity/jiankong/scripts/watchlist_manager.py) | `WatchlistManager`<br>`normalize_code()` | 监控池 CRUD 管理、腾讯行情代码规范化映射（含 `399303.SZ` 国证2000 映射为 `sz399303`） |
-| [tests/test_audit_verification.py](file:///c:/ai/antigravity/jiankong/tests/test_audit_verification.py) | `run_all_tests()` | **8 项深度自动化审计回归测试套件**，覆盖金融口径、跨周期联动失效、港股半日市、单票时段隔离、令牌桶超时与严格 FIFO |
+| [web_server.py](file:///c:/AI/jiankong/scripts/web_server.py) | `FastAPI app`<br>`fetch_quotes()`<br>`BoundedIdSet` | HTTP API 网关、WebSocket 真长连接推送、切片拉取、**严格 FIFO 去重防冷门挤压**、**A/H 标的单票预警状态机动态分派**、进程白名单安全回收 |
+| [stock_history_provider.py](file:///c:/AI/jiankong/scripts/stock_history_provider.py) | `get_kline_cached()`<br>`get_stock_history_and_valuation()`<br>`em_get()`<br>`KlineCache` | 历史 K 线与估值时序管理、**除权漂移同日对齐校验**、**除权首日跨周期联动失效 (日K主裁判/月K周K连带清空)**、**令牌桶锁内超时快速失败**、SQLite WAL 存储 |
+| [market_session.py](file:///c:/AI/jiankong/scripts/market_session.py) | `get_market_session()`<br>`get_hk_session()`<br>`is_trading_day()`<br>`HK_HALF_DAYS` | **A/H 跨市场双时钟状态机**、港股细分时段（POS申报/POS阻断/CAS竞价）、**港股法定半日市（除夕/平安夜12:10闭市）**、港股独立法定休市日历 |
+| [macro_compass.py](file:///c:/AI/jiankong/scripts/macro_compass.py) | `MacroCompassEngine`<br>`calculate_macro_compass()` | **大小盘风格罗盘（国证2000 vs 沪深300）**、股债利差、成长/价值轮动、AH溢价指数直连追踪 |
+| [alert_engine.py](file:///c:/AI/jiankong/scripts/alert_engine.py) | `evaluate_and_gate()`<br>`evaluate_stock()`<br>`load_rules()` | **四级门限预警引擎**（**A/H 混排单票状态机动态隔离**、零值异常过滤、多条件算子、冷却与防轰炸拦截） |
+| [watchlist_manager.py](file:///c:/AI/jiankong/scripts/watchlist_manager.py) | `WatchlistManager`<br>`normalize_code()` | 监控池 CRUD 管理、腾讯行情代码规范化映射（含 `399303.SZ` 国证2000 映射为 `sz399303`） |
+| [tests/test_audit_verification.py](file:///c:/AI/jiankong/tests/test_audit_verification.py) | `run_all_tests()` | **8 项深度自动化审计回归测试套件**，覆盖金融口径、跨周期联动失效、港股半日市、单票时段隔离、令牌桶超时与严格 FIFO |
 
 ---
 
@@ -120,7 +120,7 @@ flowchart TB
   4. **除权首日（T日）7 天新鲜度保护误放行风险**：假设某股票在周三（T日）除权，周三盘中打开抽屉。如果本地缓存最后日期是周一（$T_{-2}$），小于周三昨收对应的周二（$T_{-1}$）。若仅凭“7天新鲜度”直接放行，或者误判为“仅增量落后无需校验”，就会把除权前的未更新旧 K 线直接展示给用户。
 - **技术实现细节**：
   1. **同日对齐与 0.1% 严格漂移检测**：
-     - 在 [stock_history_provider.py](file:///c:/ai/antigravity/jiankong/scripts/stock_history_provider.py) 的 `get_kline_cached()` 中，输入参数明确传入盘口昨收及对应的交易日期：`latest_prev_close`, `latest_prev_trade_date`。
+     - 在 [stock_history_provider.py](file:///c:/AI/jiankong/scripts/stock_history_provider.py) 的 `get_kline_cached()` 中，输入参数明确传入盘口昨收及对应的交易日期：`latest_prev_close`, `latest_prev_trade_date`。
      - 若在缓存中成功查找到 `date == latest_prev_trade_date` 的同日记录，计算同日偏离比率：
        $$\text{Drift Ratio} = \frac{|\text{Cached Close}_{\text{target\_date}} - \text{Realtime PrevClose}|}{\text{Realtime PrevClose}}$$
      - 将漂移门限精确收紧至 **0.1% (`0.001`)**。只要同日收盘价与最新盘口昨收偏差超过 0.1%，即判定标的发生了除权除息。
@@ -152,7 +152,7 @@ flowchart TB
   - **风格动量计算**：
     $$\Delta_{\text{market\_cap}} = \text{pct\_change}_{\text{CN2000}} - \text{pct\_change}_{\text{CSI300}}$$
     - 当 $\Delta_{\text{market\_cap}} \ge 0.5\%$ 判定为小盘占优；$\le -0.5\%$ 判定为大盘占优。
-  - 在 [watchlist.json](file:///c:/ai/antigravity/jiankong/watchlist.json) 与 [watchlist_manager.py](file:///c:/ai/antigravity/jiankong/scripts/watchlist_manager.py) 中全面更正，[macro_compass.py](file:///c:/ai/antigravity/jiankong/scripts/macro_compass.py) 支持 `399303.SZ` / `000852.SH` (中证1000) 自动回退。
+  - 在 [watchlist.json](file:///c:/AI/jiankong/watchlist.json) 与 [watchlist_manager.py](file:///c:/AI/jiankong/scripts/watchlist_manager.py) 中全面更正，[macro_compass.py](file:///c:/AI/jiankong/scripts/macro_compass.py) 支持 `399303.SZ` / `000852.SH` (中证1000) 自动回退。
 - **中证红利 (`000922.SH`) vs 创业板指 (`399006.SZ`)**：
   - 准确量化高股息防御资产相对于高弹性成长资产的风格摆动：
     $$\Delta_{\text{style}} = \text{pct\_change}_{\text{Growth}} - \text{pct\_change}_{\text{Dividend}}$$
@@ -163,7 +163,7 @@ flowchart TB
 
 ## 四、 跨市场交易时钟与双状态机实现 (Cross-Market Engine)
 
-系统在 [market_session.py](file:///c:/ai/antigravity/jiankong/scripts/market_session.py) 中彻底解耦 A/H 双市场时钟与交易日历：
+系统在 [market_session.py](file:///c:/AI/jiankong/scripts/market_session.py) 中彻底解耦 A/H 双市场时钟与交易日历：
 
 ### 4.1 独立交易日历
 - **A股日历**：通过 BaoStock `query_trade_dates` 校验，本地 JSON 缓存防断网。
@@ -189,7 +189,7 @@ flowchart TB
 - **全天候调度保护**：在 11:30-12:00 与 15:00-16:00 期间，A 股虽处于休市或闭市状态，但系统后台检测到港股仍处于 `is_trading == True` 时，继续保持 3 秒最高频轮询与预警全开，港股标的独享尾盘异动检测。
 - **港股法定半日市（Half-Day Trading）时钟边界**：
   - **金融规则**：港交所每年规定 3 个法定半日市：平安夜（12月24日）、大除夕（12月31日）以及农历除夕前一日（若为工作日）。在半日市当天，港股仅在上午 09:30-12:00 进行连续竞价，12:00-12:10 进入收市竞价（CAS），**12:10 以后全天闭市，下午绝无交易**。
-  - **技术实现**：在 [market_session.py](file:///c:/ai/antigravity/jiankong/scripts/market_session.py) 中内嵌 `HK_HALF_DAYS`（覆盖 2024-2027 年平安夜与大除夕等法定半日市）。当日期命中 `HK_HALF_DAYS` 时，`get_hk_session()` 在 12:00-12:10 派发 `closing_auction`，12:10 以后直接切换为 `closed` (`is_trading=False`)，彻底杜绝下午 13:00-16:00 误判为交易中引起的假异动与状态胶囊失真。
+  - **技术实现**：在 [market_session.py](file:///c:/AI/jiankong/scripts/market_session.py) 中内嵌 `HK_HALF_DAYS`（覆盖 2024-2027 年平安夜与大除夕等法定半日市）。当日期命中 `HK_HALF_DAYS` 时，`get_hk_session()` 在 12:00-12:10 派发 `closing_auction`，12:10 以后直接切换为 `closed` (`is_trading=False`)，彻底杜绝下午 13:00-16:00 误判为交易中引起的假异动与状态胶囊失真。
 
 ---
 
@@ -274,7 +274,7 @@ flowchart TB
 
 > 💡 **四级门禁预警状态机**：基于 `diagram-design` 规范梳理为状态流转图。可直接在浏览器中打开交互式单文件 [docs/diagrams/alert-engine-gating.html](docs/diagrams/alert-engine-gating.html) 查看高清细节。
 
-预警引擎 [alert_engine.py](file:///c:/ai/antigravity/jiankong/scripts/alert_engine.py) 承载盘中秒级异动检测，执行严密的四级门禁拦截：
+预警引擎 [alert_engine.py](file:///c:/AI/jiankong/scripts/alert_engine.py) 承载盘中秒级异动检测，执行严密的四级门禁拦截：
 
 ```
 [实时行情 Tick 到达]
@@ -308,16 +308,16 @@ flowchart TB
 - **跨市场混排逻辑隐患**：
   - 在 11:30-12:00（A股午休、港股继续交易）和 15:00-16:00（A股收盘、港股后市与收市竞价）期间，若传入预警引擎的是全局布尔值（如 `cn_session.is_trading or hk_session.is_trading`），在 15:30 港股交易期间，全局标志位为 `True`。这会导致池内 170+ 只已收盘的 A 股标的在 15:00 之后依然通过第 1 关门禁！若某只 A 股恰好过了 30 分钟冷却期，会在 15:30（A股收盘半小时后）突然错误弹出一条“盘中异动预警”；反之若只传入 `cn_session.is_trading`，港股 11:30-12:00 与 15:00-16:00 的全部盘中异动就会被全局屏蔽。
 - **技术落地**：
-  1. 在 [alert_engine.py](file:///c:/ai/antigravity/jiankong/scripts/alert_engine.py) 的 `evaluate_and_gate(quote, is_trading=None)` 内部，若未显式指定 `is_trading`，引擎根据单只标的代码后缀（`.HK` vs `.SH`/`.SZ`/`.BJ`）及 `market` 属性动态路由对应市场专属状态机：
+  1. 在 [alert_engine.py](file:///c:/AI/jiankong/scripts/alert_engine.py) 的 `evaluate_and_gate(quote, is_trading=None)` 内部，若未显式指定 `is_trading`，引擎根据单只标的代码后缀（`.HK` vs `.SH`/`.SZ`/`.BJ`）及 `market` 属性动态路由对应市场专属状态机：
      - 港股标的（`market == 'HK'` 或 `.HK`） $\longrightarrow$ 严格绑定 `hk_session.is_trading`
      - A股标的（`market in ['SH', 'SZ', 'BJ']`） $\longrightarrow$ 严格绑定 `cn_session.is_trading`
-  2. 在 [web_server.py](file:///c:/ai/antigravity/jiankong/scripts/web_server.py) 的 `fetch_quotes()` 中，每 3 秒批量拉取全资产行情后，逐票提取其真实市场属性，精准指派单票专属的 `is_stock_trading` 并送入 `evaluate_and_gate`，严禁使用任何全局单一标志位一刀切。
+  2. 在 [web_server.py](file:///c:/AI/jiankong/scripts/web_server.py) 的 `fetch_quotes()` 中，每 3 秒批量拉取全资产行情后，逐票提取其真实市场属性，精准指派单票专属的 `is_stock_trading` 并送入 `evaluate_and_gate`，严禁使用任何全局单一标志位一刀切。
 
 ---
 
 ## 七、 自动化单元与集成验证实测 (Verification Evidence)
 
-系统内置全自动深度回归与自我验证套件 [test_audit_verification.py](file:///c:/ai/antigravity/jiankong/tests/test_audit_verification.py)，执行命令：
+系统内置全自动深度回归与自我验证套件 [test_audit_verification.py](file:///c:/AI/jiankong/tests/test_audit_verification.py)，执行命令：
 ```bash
 python tests/test_audit_verification.py
 ```
@@ -437,3 +437,23 @@ python tests/test_audit_verification.py
 `QUANT RADAR (Jiankong) v2.2.0` 在经过针对**金融数据口径严谨性**、**除权价格连续性**、**跨市场交易时钟精度**、**并发网络鲁棒性**以及**状态持久化安全**的全面加固后，所有既往审查缺陷均已闭环修复。
 
 系统代码与技术文档已全部同步至官方代码库，具备工业级量化雷达终端的投产标准。
+
+
+---
+
+## 附：v2.3.0 治理演进记录（2026-12-02 阶段一 ~ 阶段三）
+
+在 2026-11 月份新增 KLineChart 双图表引擎、同花顺问财开放平台端口 (`iwencai_provider.py`)、龙头悬浮面板 (`theme_leaders_provider.py`)、东财 `f62` 真实主力资金流、短线情绪雷达 (`sentiment_engine.py`) 与筹码分布 (`cyq_engine.py`) 的基础上，v2.3.0 完成了三阶段系统性治理：
+
+1. **阶段一（P0 数据真实性与核心契约止血）**：
+   - `sentiment_engine.py` 彻底清除硬编码假连板股与写死炸板率 `18.5%`，接入真实涨/跌/炸板池并统一走 `reserve_eastmoney_slot()` 东财令牌桶限流，失败显式返回 `status="error"` 与 `None`；前端同步移除估算兜底。
+   - `web/app.js` 引入统一 `apiRequest()` 封装，修复两处 `PATCH /api/watchlist/{code}` 改传 JSON Body 解决 HTTP 422 假成功。
+   - 拆分 `push_config.example.json` 模板入库，`push_config.json` 纳入 `.gitignore` 并解除 Git 追踪；改造 `同步GitHub.bat` 为交互式提交日志并防误暂存敏感文件。
+2. **阶段二（P1 并发安全、除权闭环与前端加固）**：
+   - `market_session.py` 与 `stock_history_provider.py` 建立跨模块 `BAOSTOCK_LOCK`；`WatchlistManager` 增加 `RLock`/`snapshot_items()`/`update_item()`；`PushNotifier` 防抖缓存加锁；`KlineCache` 新增 `_managed_conn()` 显式关闭连接。
+   - `web_server.py` `/api/stock/{code}/history` 显式传入非空 `prev_trade_date`；定期启用 `clean_stale_connections()`；修正 CORS 与 Pydantic V2 `ConfigDict` 告警；修复 `cyq_engine.py` 分位数哨兵边界。
+   - 前端 Hover 预取增加 250ms 防抖 + 在途去重 + 并发 ≤2；抽屉实时指标与历史图表刷新解耦；清零浅色主题 `color:#fff` 白字残留；补齐 `escapeHtml()` / `safeUrl()` XSS 防护。
+3. **阶段三（P2 可观测性、可靠性与工程卫生）**：
+   - 新增 [health_monitor.py](file:///c:/AI/jiankong/scripts/health_monitor.py) 与 `GET /api/health` 系统健康中心，实时追踪各外部信源延迟/错误率、行情覆盖率、WS 连接数与 SQLite 缓存体积。
+   - 巨潮今日公告升级 HTTPS + 每所最多 3 页 × 50 条增量扫描（遇已见公告提前终止）；`cninfo_client.py` 升级 HTTPS 并动态获取当前年份；`lifespan()` 退出同步回收 `push_executor`。
+   - `aihot_engine.py` 停止回写受 Git 追踪的 `web/industry_*.json`（仅持久化至 `scratch/`）并在刷新前热重载自选股索引；清理前端硬编码旧数字与过时文案；补齐 [requirements.txt](file:///c:/AI/jiankong/requirements.txt) 与完整 V2.3 回归测试套件 [test_v23_governance.py](file:///c:/AI/jiankong/tests/test_v23_governance.py)。

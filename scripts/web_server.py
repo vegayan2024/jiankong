@@ -61,6 +61,7 @@ from scripts.macro_compass import macro_compass
 from scripts.alert_engine import alert_engine
 from scripts.market_session import get_market_session, is_trading_day
 from scripts.push_notifier import push_notifier
+from scripts.health_monitor import health_monitor
 from scripts.models import (
     StockQuoteResponse,
     WatchlistItemCreate,
@@ -115,7 +116,9 @@ def dispatch_alert_push(al: dict):
             stock_code=al.get("code"),
             event_type=al.get("type", "PRICE_ALERT")
         )
+        health_monitor.record_success("push_dispatch", meta={"last_event": "alert", "code": al.get("code")})
     except Exception as e:
+        health_monitor.record_error("push_dispatch", f"alert({al.get('code')}): {e}")
         logger.warning(f"推送异动预警异常 ({al.get('code')}): {e}")
 
 
@@ -138,7 +141,9 @@ def dispatch_announcement_push(ann: dict):
             event_type="ANNOUNCEMENT",
             url=ann.get("url") or None
         )
+        health_monitor.record_success("push_dispatch", meta={"last_event": "announcement", "code": ann.get("code")})
     except Exception as e:
+        health_monitor.record_error("push_dispatch", f"announcement({ann.get('code')}): {e}")
         logger.warning(f"推送巨潮公告异常 ({ann.get('code')}): {e}")
 
 
@@ -170,7 +175,6 @@ recent_announcements: List[Dict[str, Any]] = []
 recent_news: List[Dict[str, Any]] = []
 seen_announcement_ids: BoundedIdSet = BoundedIdSet(4000)
 seen_news_ids: BoundedIdSet = BoundedIdSet(5000)
-price_history: Dict[str, List[Tuple[float, float]]] = {}
 
 
 class ConnectionManager:
@@ -381,7 +385,7 @@ def fetch_batch_quotes():
     if not items:
         return
 
-    # 186 只标的按 65 只分块，只需 3 组并发，总时延降至单次 RTT (~200ms)
+    t0 = time.monotonic()
     chunk_size = 65
     chunks = [items[i:i + chunk_size] for i in range(0, len(items), chunk_size)]
     now_ts = time.time()
@@ -394,43 +398,75 @@ def fetch_batch_quotes():
         for chk in chunks
     ]
 
+    fetched_count = 0
+    chunk_errors = []
     for f in futures:
         try:
             chunk_q, chunk_a = f.result(timeout=4.0)
             cached_quotes.update(chunk_q)
+            fetched_count += len(chunk_q)
             for al in chunk_a:
                 if not any(a["id"] == al["id"] for a in recent_alerts[:25]):
                     recent_alerts.insert(0, al)
                     push_executor.submit(dispatch_alert_push, al)
         except Exception as e:
+            chunk_errors.append(str(e))
             logger.warning(f"获取并发结果异常: {e}")
+
+    elapsed_ms = (time.monotonic() - t0) * 1000.0
+    if fetched_count > 0:
+        health_monitor.record_success(
+            "tencent_quotes",
+            latency_ms=elapsed_ms,
+            meta={"fetched": fetched_count, "total": len(items), "chunk_errors": len(chunk_errors)},
+        )
+    elif chunk_errors:
+        health_monitor.record_error("tencent_quotes", "; ".join(chunk_errors[:2]), latency_ms=elapsed_ms)
 
     if len(recent_alerts) > 100:
         del recent_alerts[100:]
 
 
 def fetch_cninfo_announcements_sync():
-    """抓取巨潮资讯今日法定披露 (使用 BoundedIdSet FIFO 防重复)"""
+    """抓取巨潮资讯今日法定披露 (HTTPS + 多页增量扫描 + BoundedIdSet FIFO 防重复)"""
     global recent_announcements, seen_announcement_ids
+    t0 = time.monotonic()
     today_str = datetime.today().strftime("%Y-%m-%d")
     now_str = datetime.now().strftime("%H:%M:%S")
     active_stocks = {s["symbol"]: s for s in watchlist_manager.snapshot_items() if s.get("asset_type") == "stock"}
 
+    total_scanned = 0
+    matched_new = 0
+    errors = []
+
     for col, plate in [("szse", "sz"), ("sse", "sh"), ("bj", "bj")]:
-        try:
-            query_data = {
-                "pageNum": 1, "pageSize": 40, "tabName": "fulltext",
-                "column": col, "plate": plate, "seDate": f"{today_str}~{today_str}"
-            }
-            resp = cninfo_client.session.post("http://www.cninfo.com.cn/new/hisAnnouncement/query",
-                                              data=query_data, timeout=6)
-            if resp.status_code == 200:
-                ann_list = resp.json().get("announcements", []) or []
+        # 财报季/盘后公告高峰期，每所拉取最多 3 页 × 50 条 (150 条)，遇已知旧公告即提前终止
+        for page_num in range(1, 4):
+            try:
+                query_data = {
+                    "pageNum": page_num, "pageSize": 50, "tabName": "fulltext",
+                    "column": col, "plate": plate, "seDate": f"{today_str}~{today_str}"
+                }
+                resp = cninfo_client.session.post(
+                    "https://www.cninfo.com.cn/new/hisAnnouncement/query",
+                    data=query_data, timeout=6
+                )
+                if resp.status_code != 200:
+                    errors.append(f"{col}:HTTP {resp.status_code}")
+                    break
+                payload = resp.json()
+                ann_list = payload.get("announcements", []) or []
+                if not ann_list:
+                    break
+                total_scanned += len(ann_list)
+                page_new_ids = 0
+
                 for ann in ann_list:
                     ann_id = str(ann.get("announcementId", ""))
                     if not ann_id or ann_id in seen_announcement_ids:
                         continue
                     seen_announcement_ids.add(ann_id)
+                    page_new_ids += 1
 
                     sec_code = str(ann.get("secCode", ""))
                     if sec_code in active_stocks:
@@ -459,11 +495,28 @@ def fetch_cninfo_announcements_sync():
                             "source": "巨潮资讯 (CNINFO)"
                         }
                         recent_announcements.insert(0, ann_entry)
+                        matched_new += 1
                         push_executor.submit(dispatch_announcement_push, ann_entry)
-                        if len(recent_announcements) > 50:
+                        if len(recent_announcements) > 80:
                             recent_announcements.pop()
-        except Exception as e:
-            logger.debug(f"巨潮信披抓取偶发跳过: {e}")
+
+                # 本页未满或已全部命中历史已见 ID，无需继续翻页
+                if len(ann_list) < 50 or page_new_ids == 0 or not payload.get("hasMore", False):
+                    break
+            except Exception as e:
+                errors.append(f"{col}:p{page_num}:{e}")
+                logger.debug(f"巨潮信披抓取偶发跳过 ({col} p{page_num}): {e}")
+                break
+
+    elapsed_ms = (time.monotonic() - t0) * 1000.0
+    if errors and total_scanned == 0:
+        health_monitor.record_error("cninfo_announcements", "; ".join(errors[:2]), latency_ms=elapsed_ms)
+    else:
+        health_monitor.record_success(
+            "cninfo_announcements",
+            latency_ms=elapsed_ms,
+            meta={"scanned": total_scanned, "matched_new": matched_new},
+        )
 
 
 def get_watchlist_kw_map():
@@ -680,6 +733,7 @@ async def lifespan(app_inst: FastAPI):
     polling_task = asyncio.create_task(background_polling_loop())
     yield
     polling_task.cancel()
+    push_executor.shutdown(wait=False)
     quote_executor.shutdown(wait=False)
     http_session.close()
 
@@ -718,6 +772,22 @@ def get_feature_flags() -> Dict[str, Any]:
         except Exception as e:
             logger.warning(f"读取 feature_flags.json 异常: {e}")
     return default_flags
+
+
+@app.get("/api/health")
+async def get_system_health():
+    """系统运行健康与数据源可观测性中心 (V2.3 阶段三)"""
+    from scripts.stock_history_provider import CACHE_DIR as HIST_CACHE_DIR
+    return health_monitor.get_snapshot(
+        watchlist_total=len(watchlist_manager.snapshot_items()),
+        quotes_cached=len(cached_quotes),
+        ws_connections=len(ws_manager.connections),
+        alerts_count=len(recent_alerts),
+        announcements_count=len(recent_announcements),
+        news_count=len(recent_news),
+        kline_db_path=HIST_CACHE_DIR / "kline_cache.db",
+        market_session=get_market_session(),
+    )
 
 
 @app.get("/api/features")

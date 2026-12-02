@@ -1883,6 +1883,8 @@ async function refreshData(manual = false) {
     if (qData && qData.status === 'success') {
       state.quotes = qData.data;
       if (el.metricTotal) el.metricTotal.textContent = qData.total;
+      const filterAllNum = document.getElementById('filter-all-num');
+      if (filterAllNum) filterAllNum.textContent = qData.total;
       if (el.metricUp) el.metricUp.textContent = qData.up_count;
       if (el.metricDown) el.metricDown.textContent = qData.down_count;
       if (el.metricFlat) el.metricFlat.textContent = qData.flat_count || 0;
@@ -3638,13 +3640,14 @@ function renderIndustryFeed() {
   }
 
   if (!items.length) {
+    const srcCount = (state.industry.sources || []).length || 25;
     container.innerHTML = `
       <div class="empty-state" style="padding: 48px 20px; text-align: center;">
         <span class="empty-icon" style="font-size: 32px;">📡</span>
-        <p style="font-weight: 700; color: #1e293b; margin-top: 10px; font-size: 14px;">19 大权威信源全域监听中</p>
+        <p style="font-weight: 700; color: #1e293b; margin-top: 10px; font-size: 14px;">快讯聚合监听中（覆盖 ${srcCount} 个行业机构识别规则）</p>
         <p style="font-size: 12px; color: #64748b; margin-top: 6px; line-height: 1.6; max-width: 480px; margin-left: auto; margin-right: auto;">
-          <strong>【严格保真原则生效】</strong>：当前处于清晨时段，部委官方、行业协会及大宗现货平台暂无新增突发简报，系统坚决不凭空编造虚构数据。<br>
-          系统正以 <strong>每 3 分钟/次</strong> 周期保持全域自动巡检，您亦可点击右上角 <strong>【🔄 重新评估】</strong> 随时发起全网即时检索。
+          <strong>【严格保真原则生效】</strong>：当前筛选条件下暂无命中情报，系统坚决不凭空编造虚构数据。<br>
+          系统正以 <strong>每 3 分钟/次</strong> 周期持续扫描东财/新浪快讯流，您亦可点击右上角 <strong>【🔄 重新评估】</strong> 发起即时刷新。
         </p>
       </div>
     `;

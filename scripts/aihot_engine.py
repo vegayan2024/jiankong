@@ -118,19 +118,12 @@ class AIHOTEngine:
                 self.daily_cache = {}
 
     def save_cache(self):
-        """持久化保存最新行业信息流与日报，同步刷新 scratch 与 web 静态快照"""
+        """持久化保存最新行业信息流与日报至 scratch/ 运行时缓存（不再覆写受 Git 追踪的 web/ 静态目录）"""
         try:
             with open(CACHE_NEWS_PATH, "w", encoding="utf-8") as f:
                 json.dump(self.news_cache, f, ensure_ascii=False, indent=2)
             with open(CACHE_DAILY_PATH, "w", encoding="utf-8") as f:
                 json.dump(self.daily_cache, f, ensure_ascii=False, indent=2)
-            web_news = BASE_DIR / "web" / "industry_news.json"
-            web_daily = BASE_DIR / "web" / "industry_daily.json"
-            if web_news.parent.exists():
-                with open(web_news, "w", encoding="utf-8") as f:
-                    json.dump(self.news_cache, f, ensure_ascii=False, indent=2)
-                with open(web_daily, "w", encoding="utf-8") as f:
-                    json.dump(self.daily_cache, f, ensure_ascii=False, indent=2)
         except Exception as e:
             logger.error(f"Failed to save AIHOT cache: {e}")
 
@@ -534,9 +527,10 @@ class AIHOTEngine:
         }
 
     def refresh(self) -> Dict[str, Any]:
-        """执行完整的一轮全域权威信源扫描、打分、去重与日报生成 (严禁虚构数据)"""
+        """执行完整的一轮快讯聚合扫描、规则打分、去重与日报生成 (严禁虚构数据)"""
         logger.info("Starting AIHOT industry news refresh cycle (100% Real Live Scan)...")
         try:
+            self.load_watchlist_targets()
             raw_items = self.fetch_live_industry_feeds()
             
             # 如果本次实时全域扫描成功抓取到真实新条目，进行聚类更新
