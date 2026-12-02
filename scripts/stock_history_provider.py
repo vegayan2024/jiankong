@@ -27,6 +27,7 @@ import random
 import sqlite3
 import logging
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime, date, timedelta
@@ -76,24 +77,29 @@ _next_allowed_time = [0.0]
 _em_lock = threading.Lock()
 
 
-def em_get(url: str, params=None, headers=None, timeout: float = 6.0) -> requests.Response:
-    """东财专用限流 GET：令牌桶预订模式（锁内领号计算时间戳，锁外休眠与网络IO）。
-    锁持有时间为微秒级（<0.01ms），杜绝多线程并发时的互斥锁排队超时；
-    同时严格保证发往东财的请求物理间隔 >= EM_MIN_INTERVAL。
-    排队超过 15 秒在锁内直接快速失败且不推进时间戳，防止 Worker 线程堆积与废弃号累积。
-    """
+def reserve_eastmoney_slot(label: str = "eastmoney") -> None:
+    """东财全局令牌桶预订占位（锁内微秒级领号，锁外休眠），供 em_get 与 AkShare 东财接口共用。"""
     with _em_lock:
         now = time.monotonic()
         target_time = max(now, _next_allowed_time[0])
         wait_time = target_time - now
         if wait_time > 15.0:
-            logger.warning(f"东财接口限流排队过长 ({wait_time:.1f}s > 15.0s)，锁内拒绝领号以保护线程池: {url}")
+            logger.warning(f"东财接口限流排队过长 ({wait_time:.1f}s > 15.0s)，锁内拒绝领号以保护线程池: {label}")
             raise TimeoutError(f"东财接口排队等待超限 ({wait_time:.1f}s > 15.0s)")
         interval = EM_MIN_INTERVAL + random.uniform(0.02, 0.15)
         _next_allowed_time[0] = target_time + interval
 
     if wait_time > 0:
         time.sleep(wait_time)  # 在锁外休眠！绝不阻塞其他线程计算时间戳
+
+
+def em_get(url: str, params=None, headers=None, timeout: float = 6.0) -> requests.Response:
+    """东财专用限流 GET：令牌桶预订模式（锁内领号计算时间戳，锁外休眠与网络IO）。
+    锁持有时间为微秒级（<0.01ms），杜绝多线程并发时的互斥锁排队超时；
+    同时严格保证发往东财的请求物理间隔 >= EM_MIN_INTERVAL。
+    排队超过 15 秒在锁内直接快速失败且不推进时间戳，防止 Worker 线程堆积与废弃号累积。
+    """
+    reserve_eastmoney_slot(url)
     return EM_SESSION.get(url, params=params, headers=headers, timeout=timeout)
 
 
@@ -214,9 +220,22 @@ class KlineCache:
             pass
         return conn
 
+    @contextmanager
+    def _managed_conn(self):
+        """托管连接上下文：自动提交/回滚并显式 close()，彻底消除 Windows SQLite 句柄滞留。"""
+        conn = self._conn()
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
     def _init_db(self):
         try:
-            with self._conn() as conn:
+            with self._managed_conn() as conn:
                 conn.execute("""
                     CREATE TABLE IF NOT EXISTS kline (
                         symbol TEXT NOT NULL,
@@ -234,7 +253,7 @@ class KlineCache:
     def invalidate(self, symbol: str, freq: Optional[str] = None):
         """清空标的缓存。当标的发生分红除权导致最新prev_close与历史收盘价断层时调用。"""
         try:
-            with self._conn() as conn:
+            with self._managed_conn() as conn:
                 if freq:
                     conn.execute("DELETE FROM kline WHERE symbol=? AND freq=?", (symbol, freq))
                 else:
@@ -245,7 +264,7 @@ class KlineCache:
 
     def max_date(self, symbol: str, freq: str) -> Optional[str]:
         try:
-            with self._conn() as conn:
+            with self._managed_conn() as conn:
                 row = conn.execute(
                     "SELECT MAX(date) FROM kline WHERE symbol=? AND freq=?",
                     (symbol, freq)
@@ -257,7 +276,7 @@ class KlineCache:
     def source(self, symbol: str, freq: str) -> Optional[str]:
         """查询该标的该频率最新一条K线的实际命中数据源 (用于溯源)。"""
         try:
-            with self._conn() as conn:
+            with self._managed_conn() as conn:
                 row = conn.execute(
                     "SELECT source FROM kline WHERE symbol=? AND freq=? ORDER BY date DESC LIMIT 1",
                     (symbol, freq)
@@ -268,7 +287,7 @@ class KlineCache:
 
     def read(self, symbol: str, freq: str) -> List[Dict[str, Any]]:
         try:
-            with self._conn() as conn:
+            with self._managed_conn() as conn:
                 rows = conn.execute(
                     "SELECT date, open, high, low, close, volume FROM kline "
                     "WHERE symbol=? AND freq=? AND close IS NOT NULL AND close > 0 ORDER BY date",
@@ -293,7 +312,7 @@ class KlineCache:
             for r in valid_rows
         ]
         try:
-            with self._conn() as conn:
+            with self._managed_conn() as conn:
                 if replace:
                     conn.execute("DELETE FROM kline WHERE symbol=? AND freq=?", (symbol, freq))
                     conn.executemany(
@@ -450,43 +469,49 @@ def _fetch_kline_akshare(symbol: str, freq: str) -> List[Dict[str, Any]]:
 
 # ======================== baostock (A股第三顺位，借鉴 Sequoia-X) ========================
 def _fetch_kline_baostock(bs_code: str, freq: str) -> List[Dict[str, Any]]:
-    """baostock 前复权 (adjustflag=2) K线。函数级 login/logout，失败抛错降级。"""
+    """baostock 前复权 (adjustflag=2) K线。跨模块全局互斥锁保护 login/logout，杜绝并发踢会话。"""
     if not bs_code:
         raise RuntimeError("baostock 不覆盖该市场")
     import baostock as bs
-    lg = bs.login()
-    if lg.error_code != "0":
-        raise RuntimeError(f"baostock 登录失败: {lg.error_msg}")
     try:
-        frequency = "m" if freq == "month" else "d"
-        rs = bs.query_history_k_data_plus(
-            bs_code, "date,open,high,low,close,volume",
-            start_date=KLINE_START_DATE, end_date=date.today().strftime("%Y-%m-%d"),
-            frequency=frequency, adjustflag="2"  # 前复权，与腾讯 qfq 口径统一
-        )
-        if rs.error_code != "0":
-            raise RuntimeError(f"baostock 查询失败: {rs.error_msg}")
-        out: List[Dict[str, Any]] = []
-        while rs.next():
-            r = rs.get_row_data()
-            try:
-                close = float(r[4])
-                out.append({
-                    "date": r[0],
-                    "open": float(r[1]) if r[1] else None,
-                    "high": float(r[2]) if r[2] else None,
-                    "low": float(r[3]) if r[3] else None,
-                    "close": close,
-                    "volume": float(r[5]) if r[5] else 0.0
-                })
-            except Exception:
-                continue
-        out = [x for x in out if x["close"] and x["close"] > 0]
-        if not out:
-            raise RuntimeError("baostock 解析后无有效数据")
-        return out
-    finally:
-        bs.logout()
+        from scripts.market_session import BAOSTOCK_LOCK
+    except ImportError:
+        from market_session import BAOSTOCK_LOCK
+
+    with BAOSTOCK_LOCK:
+        lg = bs.login()
+        if lg.error_code != "0":
+            raise RuntimeError(f"baostock 登录失败: {lg.error_msg}")
+        try:
+            frequency = "m" if freq == "month" else "d"
+            rs = bs.query_history_k_data_plus(
+                bs_code, "date,open,high,low,close,volume",
+                start_date=KLINE_START_DATE, end_date=date.today().strftime("%Y-%m-%d"),
+                frequency=frequency, adjustflag="2"  # 前复权，与腾讯 qfq 口径统一
+            )
+            if rs.error_code != "0":
+                raise RuntimeError(f"baostock 查询失败: {rs.error_msg}")
+            out: List[Dict[str, Any]] = []
+            while rs.next():
+                r = rs.get_row_data()
+                try:
+                    close = float(r[4])
+                    out.append({
+                        "date": r[0],
+                        "open": float(r[1]) if r[1] else None,
+                        "high": float(r[2]) if r[2] else None,
+                        "low": float(r[3]) if r[3] else None,
+                        "close": close,
+                        "volume": float(r[5]) if r[5] else 0.0
+                    })
+                except Exception:
+                    continue
+            out = [x for x in out if x["close"] and x["close"] > 0]
+            if not out:
+                raise RuntimeError("baostock 解析后无有效数据")
+            return out
+        finally:
+            bs.logout()
 
 
 # ======================== 降级链调度 ========================

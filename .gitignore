@@ -12,7 +12,9 @@ scratch/
 .DS_Store
 Thumbs.db
 
-# 敏感凭证：禁止提交到版本库（tushare token 等）
+# 敏感凭证：禁止提交到版本库（tushare token / iwencai key / 推送 webhook 与 token 等）
 .env
 .env.*
 !.env.example
+push_config.json
+!push_config.example.json

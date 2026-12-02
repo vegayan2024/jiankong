@@ -9,7 +9,7 @@ QUANT RADAR (Jiankong) - Pydantic 数据模型契约
 
 from datetime import datetime
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # ==============================================================================
@@ -49,8 +49,7 @@ class StockQuoteResponse(StockQuoteBase):
     is_anomaly: bool = Field(False, description="是否触发异动警报")
     anomaly_msg: str = Field("", description="异动提示文本")
 
-    class Config:
-        populate_by_name = True
+    model_config = ConfigDict(populate_by_name=True)
 
 
 # ==============================================================================

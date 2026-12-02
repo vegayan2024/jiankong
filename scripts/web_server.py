@@ -377,7 +377,7 @@ def _fetch_single_chunk(chunk_items: List[Dict[str, Any]], now_ts: float, now_st
 def fetch_batch_quotes():
     """并发批量获取股票、指数、ETF 最新行情 (多线程 Keep-Alive 会话池)"""
     global cached_quotes
-    items = watchlist_manager.items
+    items = watchlist_manager.snapshot_items()
     if not items:
         return
 
@@ -414,7 +414,7 @@ def fetch_cninfo_announcements_sync():
     global recent_announcements, seen_announcement_ids
     today_str = datetime.today().strftime("%Y-%m-%d")
     now_str = datetime.now().strftime("%H:%M:%S")
-    active_stocks = {s["symbol"]: s for s in watchlist_manager.items if s.get("asset_type") == "stock"}
+    active_stocks = {s["symbol"]: s for s in watchlist_manager.snapshot_items() if s.get("asset_type") == "stock"}
 
     for col, plate in [("szse", "sz"), ("sse", "sh"), ("bj", "bj")]:
         try:
@@ -469,7 +469,7 @@ def fetch_cninfo_announcements_sync():
 def get_watchlist_kw_map():
     """构建用于 7x24 电报匹配的关键词词典"""
     kw_map = {}
-    for s in watchlist_manager.items:
+    for s in watchlist_manager.snapshot_items():
         name = s.get("name", "")
         sym = s.get("symbol", "")
         if name and len(name) >= 2:
@@ -621,6 +621,10 @@ async def background_polling_loop():
             if loop_count > 0 and loop_count % 60 == 0:
                 asyncio.create_task(asyncio.to_thread(aihot_engine.refresh))
 
+            # 每 60 秒 (20 次循环) 定期清理超时僵尸 WebSocket 连接
+            if loop_count > 0 and loop_count % 20 == 0:
+                await ws_manager.clean_stale_connections(max_idle_seconds=60.0)
+
             now_dt = datetime.now()
             # 交易日 10:00 风格题材时效指标自动刷新 (幂等，每日至多一次)
             if _should_run_theme_auto_refresh(now_dt):
@@ -680,12 +684,12 @@ async def lifespan(app_inst: FastAPI):
     http_session.close()
 
 
-app = FastAPI(title="A股/港股全资产实时监控终端 (含指数与ETF)", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="A股/港股全资产实时监控终端 (含指数与ETF)", version="2.3.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -1089,7 +1093,7 @@ async def get_macro_compass():
 @app.get("/api/watchlist/groups")
 async def get_groups():
     groups = set()
-    for s in watchlist_manager.items:
+    for s in watchlist_manager.snapshot_items():
         groups.add(s.get("group", "自选"))
     return {"status": "success", "data": sorted(list(groups))}
 
@@ -1117,18 +1121,12 @@ async def remove_stock(code: str):
 
 @app.patch("/api/watchlist/{code}", response_model=StandardApiResponse)
 async def update_stock(code: str, req: WatchlistItemUpdate):
-    item = watchlist_manager.find(code)
+    item = watchlist_manager.update_item(
+        code, enabled=req.enabled, threshold=req.threshold, group=req.group
+    )
     if not item:
         raise HTTPException(status_code=404, detail="未找到该标的")
 
-    if req.enabled is not None:
-        item["enabled"] = req.enabled
-    if req.threshold is not None:
-        item["alert_threshold_pct"] = req.threshold
-    if req.group is not None:
-        item["group"] = req.group
-
-    watchlist_manager.save()
     if code in cached_quotes:
         if req.enabled is not None:
             cached_quotes[code]["enabled"] = req.enabled
@@ -1225,12 +1223,15 @@ async def get_stock_history_endpoint(code: str):
     """
     try:
         from scripts.stock_history_provider import get_stock_history_and_valuation
-        # 传入实时 prev_close 与日期，用于严格按交易日对齐校准除权除息漂移
+        from scripts.market_session import get_prev_trading_date
+        # 传入实时 prev_close 与显式上一交易日，确保同日对齐除权除息漂移校验严格闭环
         latest_prev_close = None
-        prev_trade_date = None
+        market = "HK" if str(code).upper().endswith(".HK") else "SH"
         if code in cached_quotes:
             q = cached_quotes[code]
             latest_prev_close = q.get("prev_close")
+            market = q.get("market") or market
+        prev_trade_date = get_prev_trading_date(market=market)
         res = await asyncio.to_thread(get_stock_history_and_valuation, code, latest_prev_close, prev_trade_date)
         return res
     except Exception as e:

@@ -23,6 +23,7 @@ import sys
 import time
 import json
 import logging
+import threading
 import urllib.request
 import subprocess
 from pathlib import Path
@@ -44,6 +45,7 @@ class PushNotifier:
         self.config_path = config_path or CONFIG_FILE
         self.config = self._load_config()
         self._sent_cache: Dict[str, float] = {}  # 记录 key -> timestamp
+        self._lock = threading.Lock()
         self.debounce_seconds = self.config.get("debounce_seconds", 600)  # 默认10分钟防抖
 
     def _load_config(self) -> Dict[str, Any]:
@@ -99,13 +101,17 @@ class PushNotifier:
         return default_config
 
     def _is_duplicate(self, dedup_key: str) -> bool:
-        """检查是否在防抖窗口期内"""
+        """检查是否在防抖窗口期内（线程安全，防止 push_executor 双线程并发竞态）"""
         now = time.time()
-        last_time = self._sent_cache.get(dedup_key, 0)
-        if now - last_time < self.debounce_seconds:
-            return True
-        self._sent_cache[dedup_key] = now
-        return False
+        with self._lock:
+            last_time = self._sent_cache.get(dedup_key, 0)
+            if now - last_time < self.debounce_seconds:
+                return True
+            self._sent_cache[dedup_key] = now
+            if len(self._sent_cache) > 1000:
+                cutoff = now - self.debounce_seconds
+                self._sent_cache = {k: ts for k, ts in self._sent_cache.items() if ts >= cutoff}
+            return False
 
     def send(self, title: str, content: str, level: str = "INFO",
              stock_code: Optional[str] = None, event_type: str = "GENERAL",

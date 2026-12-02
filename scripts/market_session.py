@@ -14,11 +14,16 @@
 
 import json
 import logging
+import threading
 from pathlib import Path
 from datetime import datetime, date, time as dtime, timedelta
 from typing import Dict, Any, Optional
 
 logger = logging.getLogger("MarketSession")
+
+# 全局跨模块 BaoStock 会话互斥锁：baostock 底层维护单一全局 TCP Socket，
+# 多线程并发 login()/logout() 会互相踢掉会话，所有调用方必须共用此锁。
+BAOSTOCK_LOCK = threading.Lock()
 
 CACHE_DIR = Path(__file__).resolve().parent.parent / "scratch"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -48,23 +53,24 @@ def _load_trade_dates_year(year: int) -> Optional[set]:
 
 
 def _fetch_trade_dates_year(year: int) -> Optional[set]:
-    """用 baostock 拉取全年交易日并缓存。失败返回 None (退化为仅周末判断)。"""
+    """用 baostock 拉取全年交易日并缓存（跨模块全局互斥锁保护）。失败返回 None (退化为仅周末判断)。"""
     try:
         import baostock as bs  # type: ignore
-        lg = bs.login()
-        if lg.error_code != "0":
-            return None
-        try:
-            rs = bs.query_trade_dates(start_date=f"{year}-01-01", end_date=f"{year}-12-31")
-            if rs.error_code != "0":
+        with BAOSTOCK_LOCK:
+            lg = bs.login()
+            if lg.error_code != "0":
                 return None
-            trading = []
-            while rs.next():
-                row = rs.get_row_data()  # [trade_date, is_trading_day]
-                if len(row) >= 2 and row[1] == "1":
-                    trading.append(row[0])
-        finally:
-            bs.logout()
+            try:
+                rs = bs.query_trade_dates(start_date=f"{year}-01-01", end_date=f"{year}-12-31")
+                if rs.error_code != "0":
+                    return None
+                trading = []
+                while rs.next():
+                    row = rs.get_row_data()  # [trade_date, is_trading_day]
+                    if len(row) >= 2 and row[1] == "1":
+                        trading.append(row[0])
+            finally:
+                bs.logout()
         if not trading:
             return None
         cache_file = CACHE_DIR / f"trade_dates_{year}.json"

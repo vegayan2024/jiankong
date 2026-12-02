@@ -23,13 +23,19 @@ echo 按任意键立即开始同步，或直接关闭此窗口取消...
 pause >nul
 echo.
 
-echo [2/4] 正在暂存所有变更文件 (git add .)...
-git add .
+echo [2/4] 正在暂存变更文件 (遵循 .gitignore 自动排除敏感凭证)...
+git add -A
+git reset -- push_config.json .env >nul 2>&1
 echo [OK] 暂存完成。
 echo.
 
-echo [3/4] 正在记录提交日志 (git commit)...
-git commit -m "feat: 升级AIHOT行业情报中枢，接入行业官方微信公众号矩阵，民爆固定第4位，板块数量实时统计"
+echo [3/4] 请输入本次提交说明 (直接回车使用默认时间戳):
+set "COMMIT_MSG="
+set /p COMMIT_MSG=提交说明: 
+if "%COMMIT_MSG%"=="" (
+    set "COMMIT_MSG=chore: sync jiankong updates (%date% %time:~0,8%)"
+)
+git commit -m "%COMMIT_MSG%"
 if %ERRORLEVEL% NEQ 0 (
     echo [提示] 没有检测到新改动，或者所有改动已提交。
 ) else (

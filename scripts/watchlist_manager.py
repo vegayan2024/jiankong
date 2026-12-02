@@ -19,6 +19,7 @@ import re
 import sys
 import json
 import argparse
+import threading
 import urllib.request
 from pathlib import Path
 from datetime import datetime
@@ -172,39 +173,47 @@ def fetch_online_stock_name_and_price(market: str, symbol: str) -> Tuple[Optiona
 class WatchlistManager:
     def __init__(self, filepath: Optional[Path] = None):
         self.filepath = filepath or WATCHLIST_FILE
+        self._lock = threading.RLock()
         self.items: List[Dict[str, Any]] = []
         self.load()
 
+    def snapshot_items(self) -> List[Dict[str, Any]]:
+        """返回当前监控池的浅拷贝快照，供高频行情/公告/快讯线程安全遍历。"""
+        with self._lock:
+            return [dict(it) for it in self.items]
+
     def load(self) -> List[Dict[str, Any]]:
-        if self.filepath.exists():
-            try:
-                data = json.loads(self.filepath.read_text(encoding="utf-8"))
-                if isinstance(data, list):
-                    self.items = data
-                    return self.items
-            except Exception as e:
-                print(f"⚠️ 读取 {self.filepath} 异常: {e}")
-        self.items = []
-        return self.items
+        with self._lock:
+            if self.filepath.exists():
+                try:
+                    data = json.loads(self.filepath.read_text(encoding="utf-8"))
+                    if isinstance(data, list):
+                        self.items = data
+                        return self.items
+                except Exception as e:
+                    print(f"⚠️ 读取 {self.filepath} 异常: {e}")
+            self.items = []
+            return self.items
 
     def save(self):
-        # 排序：指数 -> ETF -> 风格题材 -> 基础盘股票
-        type_priority = {"index": 0, "etf": 1, "stock": 2}
-        self.items.sort(key=lambda x: (
-            type_priority.get(x.get("asset_type", "stock"), 2),
-            0 if (x.get("group", "").startswith("风格:")) else 1,
-            x.get("market", ""),
-            x.get("code", "")
-        ))
-        content = json.dumps(self.items, ensure_ascii=False, indent=2)
-        # 原子替换写入：先写入临时文件，再原子替换目标文件，彻底杜绝断电或并发写损坏
-        tmp_file = self.filepath.with_suffix(".tmp")
-        try:
-            tmp_file.write_text(content, encoding="utf-8")
-            os.replace(tmp_file, self.filepath)
-        except Exception as e:
-            # 备选回退直接写入
-            self.filepath.write_text(content, encoding="utf-8")
+        with self._lock:
+            # 排序：指数 -> ETF -> 风格题材 -> 基础盘股票
+            type_priority = {"index": 0, "etf": 1, "stock": 2}
+            self.items.sort(key=lambda x: (
+                type_priority.get(x.get("asset_type", "stock"), 2),
+                0 if (x.get("group", "").startswith("风格:")) else 1,
+                x.get("market", ""),
+                x.get("code", "")
+            ))
+            content = json.dumps(self.items, ensure_ascii=False, indent=2)
+            # 原子替换写入：先写入临时文件，再原子替换目标文件，彻底杜绝断电或并发写损坏
+            tmp_file = self.filepath.with_suffix(".tmp")
+            try:
+                tmp_file.write_text(content, encoding="utf-8")
+                os.replace(tmp_file, self.filepath)
+            except Exception:
+                # 备选回退直接写入
+                self.filepath.write_text(content, encoding="utf-8")
 
     def add(self, raw_code: str, name: Optional[str] = None, group: str = "自选",
             threshold: float = 3.0, asset_type: Optional[str] = None, enabled: bool = True) -> Dict[str, Any]:
@@ -221,60 +230,80 @@ class WatchlistManager:
             fetched_name, _ = fetch_online_stock_name_and_price(market, symbol)
             name = fetched_name or f"标的{symbol}"
 
-        target = None
-        for item in self.items:
-            if item["code"] == code:
-                target = item
-                break
+        with self._lock:
+            target = None
+            for item in self.items:
+                if item["code"] == code:
+                    target = item
+                    break
 
-        if target:
-            target["name"] = name
-            target["group"] = group or target.get("group", "自选")
-            target["alert_threshold_pct"] = threshold
-            target["asset_type"] = detected_type
-            target["enabled"] = enabled
-            action = "更新"
-        else:
-            target = {
-                "code": code,
-                "symbol": symbol,
-                "market": market,
-                "name": name,
-                "group": group or "自选",
-                "asset_type": detected_type,
-                "enabled": enabled,
-                "alert_threshold_pct": threshold,
-                "monitor_announcement": True if detected_type == "stock" else False,
-                "monitor_intraday": True,
-                "monitor_news": True,
-                "added_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            }
-            self.items.append(target)
-            action = "添加"
+            if target:
+                target["name"] = name
+                target["group"] = group or target.get("group", "自选")
+                target["alert_threshold_pct"] = threshold
+                target["asset_type"] = detected_type
+                target["enabled"] = enabled
+                action = "更新"
+            else:
+                target = {
+                    "code": code,
+                    "symbol": symbol,
+                    "market": market,
+                    "name": name,
+                    "group": group or "自选",
+                    "asset_type": detected_type,
+                    "enabled": enabled,
+                    "alert_threshold_pct": threshold,
+                    "monitor_announcement": True if detected_type == "stock" else False,
+                    "monitor_intraday": True,
+                    "monitor_news": True,
+                    "added_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                }
+                self.items.append(target)
+                action = "添加"
 
-        self.save()
-        print(f"✅ 成功{action}标的: [{target['code']}] {target['name']} | 类型: {target['asset_type']} | 分组: {target['group']}")
-        return target
+            self.save()
+            result = dict(target)
+        print(f"✅ 成功{action}标的: [{result['code']}] {result['name']} | 类型: {result['asset_type']} | 分组: {result['group']}")
+        return result
 
     def remove(self, query: str) -> Optional[Dict[str, Any]]:
         query_s = query.strip().upper()
-        found = None
-        for i, it in enumerate(self.items):
-            if it["code"] == query_s or it["symbol"] == query_s or it["symbol"].lstrip("0") == query_s.lstrip("0") or it["name"] == query:
-                found = self.items.pop(i)
-                break
-        if found:
-            self.save()
-            print(f"🗑️ 已成功移除标的: [{found['code']}] {found['name']}")
-            return found
+        with self._lock:
+            found = None
+            for i, it in enumerate(self.items):
+                if it["code"] == query_s or it["symbol"] == query_s or it["symbol"].lstrip("0") == query_s.lstrip("0") or it["name"] == query:
+                    found = self.items.pop(i)
+                    break
+            if found:
+                self.save()
+                print(f"🗑️ 已成功移除标的: [{found['code']}] {found['name']}")
+                return dict(found)
         return None
 
     def find(self, query: str) -> Optional[Dict[str, Any]]:
         q = query.strip().upper()
-        for it in self.items:
-            if it["code"] == q or it["symbol"] == q or it["symbol"].lstrip("0") == q.lstrip("0") or it["name"] == query.strip():
-                return it
+        with self._lock:
+            for it in self.items:
+                if it["code"] == q or it["symbol"] == q or it["symbol"].lstrip("0") == q.lstrip("0") or it["name"] == query.strip():
+                    return it
         return None
+
+    def update_item(self, query: str, enabled: Optional[bool] = None,
+                    threshold: Optional[float] = None, group: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """线程安全地局部更新标的字段并原子落盘。"""
+        with self._lock:
+            item = self.find(query)
+            if not item:
+                return None
+            if enabled is not None:
+                item["enabled"] = enabled
+            if threshold is not None:
+                item["alert_threshold_pct"] = threshold
+            if group is not None:
+                item["group"] = group
+            self.save()
+            return dict(item)
 
     def get_stats(self) -> Dict[str, Any]:
         total = len(self.items)

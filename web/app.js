@@ -169,6 +169,56 @@ const el = {
 
 let currentEditingCode = null;
 
+// 统一前端 API 请求封装：自动校验 HTTP 状态并解析真实错误详情，杜绝静默假成功
+async function apiRequest(url, options = {}) {
+  const resp = await fetch(url, options);
+  if (!resp.ok) {
+    let detail = `HTTP ${resp.status}`;
+    try {
+      const ct = resp.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        const errJson = await resp.json();
+        detail = errJson.detail || errJson.message || errJson.error || detail;
+      } else {
+        const errTxt = await resp.text();
+        if (errTxt) detail = errTxt.slice(0, 200);
+      }
+    } catch (_) {}
+    throw new Error(detail);
+  }
+  return resp.json();
+}
+
+// HTML / URL / JS 内联参数安全转义工具 (防 XSS 与 DOM 破坏)
+function escapeHtml(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeUrl(url) {
+  if (!url) return '';
+  const trimmed = String(url).trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    return escapeHtml(trimmed);
+  }
+  return '';
+}
+
+function escapeJsArg(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '\\x3c')
+    .replace(/>/g, '\\x3e');
+}
+
 function debounce(fn, delay = 120) {
   let timer = null;
   return function(...args) {
@@ -463,7 +513,11 @@ function bindEvents() {
         return;
       }
       try {
-        await fetch(`/api/watchlist/${encodeURIComponent(currentEditingCode)}?threshold=${newTh}`, { method: 'PATCH' });
+        await apiRequest(`/api/watchlist/${encodeURIComponent(currentEditingCode)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ threshold: newTh })
+        });
         const target = state.quotes.find(q => q.code === currentEditingCode);
         if (target) target.threshold = newTh;
         closeAllModals();
@@ -524,21 +578,36 @@ function bindEvents() {
     }
   });
 
-  // 鼠标悬浮任何标的卡片/行时静默预加载历史时序与估值，点击详情即刻秒开
+  // 鼠标悬浮标的卡片/行时采用 250ms 防抖预加载，杜绝快速划过引发并发风暴
+  let hoverPrefetchTimer = null;
+  let lastHoverCode = null;
   document.addEventListener('mouseover', (e) => {
     const target = e.target.closest('[data-stock-code], .stock-card, .dense-table tr');
-    if (target) {
-      const code = target.dataset.stockCode || target.getAttribute('data-code');
-      if (code) prefetchStockHistory(code);
-    }
+    if (!target) return;
+    const code = target.dataset.stockCode || target.getAttribute('data-code');
+    if (!code || code === lastHoverCode) return;
+    lastHoverCode = code;
+    if (hoverPrefetchTimer) clearTimeout(hoverPrefetchTimer);
+    hoverPrefetchTimer = setTimeout(() => {
+      prefetchStockHistory(code);
+    }, 250);
   }, { passive: true });
 }
 
 // ==========================================
-// Intelligent History Prefetching Engine
+// Intelligent History Prefetching Engine (含在途去重 + 并发上限 <= 2)
 // ==========================================
+const inFlightHistoryCodes = new Set();
+let activePrefetchCount = 0;
+const MAX_CONCURRENT_PREFETCH = 2;
+
 function prefetchStockHistory(code) {
-  if (!code || state.stockHistoryCache.has(code)) return;
+  if (!code) return;
+  if (state.stockHistoryCache.has(code) || inFlightHistoryCodes.has(code)) return;
+  if (activePrefetchCount >= MAX_CONCURRENT_PREFETCH) return;
+
+  inFlightHistoryCodes.add(code);
+  activePrefetchCount += 1;
   fetch(`/api/stock/${encodeURIComponent(code)}/history`)
     .then(r => r.ok ? r.json() : null)
     .then(data => {
@@ -546,7 +615,11 @@ function prefetchStockHistory(code) {
         state.stockHistoryCache.set(code, data);
       }
     })
-    .catch(() => {});
+    .catch(() => {})
+    .finally(() => {
+      inFlightHistoryCodes.delete(code);
+      activePrefetchCount = Math.max(0, activePrefetchCount - 1);
+    });
 }
 window.prefetchStockHistory = prefetchStockHistory;
 
@@ -660,49 +733,54 @@ function showToast(message, type = 'info') {
 // ==========================================
 // Stock Detail Drawer Loader
 // ==========================================
+function renderDrawerRealtimeSpecs(stock) {
+  if (!stock || !el.drawerSpecs) return;
+  const badge = getBadgeInfo(stock);
+  el.drawerBadge.className = badge.className;
+  el.drawerBadge.textContent = badge.text;
+
+  const unit = stock.asset_type === 'index' ? '点' : (stock.market === 'HK' ? 'HK$' : '¥');
+  const pct = stock.pct_change || 0;
+  const color = pct > 0 ? 'var(--c-up)' : (pct < 0 ? 'var(--c-down)' : 'var(--text-main)');
+
+  el.drawerSpecs.innerHTML = `
+    <div class="spec-item">
+      <span class="spec-label">最新价/点数</span>
+      <span class="spec-val" style="color:${color}; font-size:16px;">${escapeHtml(unit)} ${escapeHtml(formatPrice(stock))}</span>
+    </div>
+    <div class="spec-item">
+      <span class="spec-label">当日涨跌幅</span>
+      <span class="spec-val" style="color:${color};">${pct > 0 ? '+' : ''}${pct.toFixed(2)}%</span>
+    </div>
+    <div class="spec-item">
+      <span class="spec-label">今日最高</span>
+      <span class="spec-val">${escapeHtml(unit)} ${(stock.high || stock.price || 0).toFixed(2)}</span>
+    </div>
+    <div class="spec-item">
+      <span class="spec-label">今日最低</span>
+      <span class="spec-val">${escapeHtml(unit)} ${(stock.low || stock.price || 0).toFixed(2)}</span>
+    </div>
+    <div class="spec-item">
+      <span class="spec-label">预警阈值比例</span>
+      <span class="spec-val">±${Number(stock.threshold || 3.0)}%</span>
+    </div>
+    <div class="spec-item">
+      <span class="spec-label">所属分类</span>
+      <span class="spec-val">${escapeHtml(stock.group || '自选')}</span>
+    </div>
+  `;
+}
+
 async function loadStockDetail(code) {
   const stock = state.quotes.find(q => q.code === code);
   el.drawerTitle.textContent = stock ? stock.name : code;
   el.drawerCode.textContent = code;
   
   if (stock) {
-    const badge = getBadgeInfo(stock);
-    el.drawerBadge.className = badge.className;
-    el.drawerBadge.textContent = badge.text;
-
-    const unit = stock.asset_type === 'index' ? '点' : (stock.market === 'HK' ? 'HK$' : '¥');
-    const pct = stock.pct_change || 0;
-    const color = pct > 0 ? 'var(--c-up)' : (pct < 0 ? 'var(--c-down)' : 'var(--text-main)');
-
-    el.drawerSpecs.innerHTML = `
-      <div class="spec-item">
-        <span class="spec-label">最新价/点数</span>
-        <span class="spec-val" style="color:${color}; font-size:16px;">${unit} ${formatPrice(stock)}</span>
-      </div>
-      <div class="spec-item">
-        <span class="spec-label">当日涨跌幅</span>
-        <span class="spec-val" style="color:${color};">${pct > 0 ? '+' : ''}${pct.toFixed(2)}%</span>
-      </div>
-      <div class="spec-item">
-        <span class="spec-label">今日最高</span>
-        <span class="spec-val">${unit} ${(stock.high || stock.price || 0).toFixed(2)}</span>
-      </div>
-      <div class="spec-item">
-        <span class="spec-label">今日最低</span>
-        <span class="spec-val">${unit} ${(stock.low || stock.price || 0).toFixed(2)}</span>
-      </div>
-      <div class="spec-item">
-        <span class="spec-label">预警阈值比例</span>
-        <span class="spec-val">±${stock.threshold || 3.0}%</span>
-      </div>
-      <div class="spec-item">
-        <span class="spec-label">所属分类</span>
-        <span class="spec-val">${stock.group || '自选'}</span>
-      </div>
-    `;
+    renderDrawerRealtimeSpecs(stock);
   }
 
-  // 立即并行触发自上市至今历史走势线、PB、PE与ROE图表加载，杜绝被资讯公告串行阻塞
+  // 仅在打开抽屉或切换标的时加载历史图表，周期轮询仅局部刷新实时指标卡不重置视野
   loadStockHistoryAndChart(code);
 
   // Fetch detailed announcements and news for this asset
@@ -714,16 +792,19 @@ async function loadStockDetail(code) {
 
       // Render matching announcements
       if (res.announcements && res.announcements.length) {
-        el.drawerAnns.innerHTML = res.announcements.map(ann => `
+        el.drawerAnns.innerHTML = res.announcements.map(ann => {
+          const href = safeUrl(ann.url);
+          return `
           <div class="feed-card">
             <div class="feed-top">
               <span class="feed-tag tag-info">巨潮官方信披</span>
-              <span class="feed-time">📅 ${ann.time || ''}</span>
+              <span class="feed-time">📅 ${escapeHtml(ann.time || '')}</span>
             </div>
-            <div class="feed-title">${ann.title}</div>
-            ${ann.url ? `<a href="${ann.url}" target="_blank" class="feed-link">📄 下载查看公告原文 (PDF) &rarr;</a>` : ''}
+            <div class="feed-title">${escapeHtml(ann.title)}</div>
+            ${href ? `<a href="${href}" target="_blank" rel="noopener noreferrer" class="feed-link">📄 下载查看公告原文 (PDF) &rarr;</a>` : ''}
           </div>
-        `).join('');
+        `;
+        }).join('');
       } else {
         el.drawerAnns.innerHTML = `<div class="empty-state" style="padding:20px;"><p>今日暂无针对此标的的法定披露公告</p></div>`;
       }
@@ -734,9 +815,9 @@ async function loadStockDetail(code) {
           <div class="feed-card">
             <div class="feed-top">
               <span class="feed-tag tag-info">7x24电报</span>
-              <span class="feed-time">⚡ ${n.datetime || n.time || ''}</span>
+              <span class="feed-time">⚡ ${escapeHtml(n.datetime || n.time || '')}</span>
             </div>
-            <div class="feed-body">${n.content}</div>
+            <div class="feed-body">${escapeHtml(n.content)}</div>
           </div>
         `).join('');
       } else {
@@ -748,10 +829,10 @@ async function loadStockDetail(code) {
         el.drawerAlerts.innerHTML = res.alerts.map(a => `
           <div class="feed-card">
             <div class="feed-top">
-              <span class="feed-tag ${a.level === 'URGENT' ? 'tag-urgent' : 'tag-alert'}">${a.level}</span>
-              <span class="feed-time">🕒 ${a.time}</span>
+              <span class="feed-tag ${a.level === 'URGENT' ? 'tag-urgent' : 'tag-alert'}">${escapeHtml(a.level)}</span>
+              <span class="feed-time">🕒 ${escapeHtml(a.time)}</span>
             </div>
-            <div class="feed-body">${a.message}</div>
+            <div class="feed-body">${escapeHtml(a.message)}</div>
           </div>
         `).join('');
       } else {
@@ -939,23 +1020,35 @@ function renderCyqChipDistribution(cyq, latestPrice) {
 // ==========================================
 function renderSentimentRadar(s) {
   if (!s) return;
-  if (el.sentimentScoreVal) el.sentimentScoreVal.textContent = s.sentiment_score ?? 50;
+  const isError = s.status === 'error' || s.sentiment_score === null || s.sentiment_score === undefined;
+  if (el.sentimentScoreVal) el.sentimentScoreVal.textContent = isError ? '--' : s.sentiment_score;
   if (el.sentimentPhaseBadge) {
-    el.sentimentPhaseBadge.textContent = s.sentiment_phase || '正常波动';
+    el.sentimentPhaseBadge.textContent = s.sentiment_phase || (isError ? '数据不可用' : '正常波动');
     if (s.sentiment_color) {
       el.sentimentPhaseBadge.style.color = s.sentiment_color;
       el.sentimentPhaseBadge.style.borderColor = s.sentiment_color;
     }
   }
-  if (el.sentimentIcon) el.sentimentIcon.textContent = s.sentiment_icon || '🚀';
+  if (el.sentimentIcon) el.sentimentIcon.textContent = s.sentiment_icon || (isError ? '⚠️' : '🚀');
   if (el.sentimentMeterFill) {
-    el.sentimentMeterFill.style.width = `${Math.min(Math.max(s.sentiment_score || 50, 5), 100)}%`;
+    el.sentimentMeterFill.style.width = isError ? '0%' : `${Math.min(Math.max(s.sentiment_score, 5), 100)}%`;
   }
-  if (el.sentimentDesc) el.sentimentDesc.textContent = s.sentiment_desc || '全市场短线梯队接力平稳';
-  if (el.radarZtCount) el.radarZtCount.textContent = `${s.zt_count || 0}家`;
-  if (el.radarDtCount) el.radarDtCount.textContent = `${s.dt_count || (s.zt_count ? Math.max(1, Math.round(s.zt_count * 0.04)) : 3)}家`;
-  if (el.radarBrokenRate) el.radarBrokenRate.textContent = `${s.broken_board_rate || 18.5}%`;
-  if (el.radarMaxHeight) el.radarMaxHeight.textContent = `${s.max_height || 1}板 🏆`;
+  if (el.sentimentDesc) {
+    const staleTag = s.is_stale && s.trade_date ? `[缓存:${s.trade_date}] ` : '';
+    el.sentimentDesc.textContent = `${staleTag}${s.sentiment_desc || '暂无短线情绪描述'}`;
+  }
+  if (el.radarZtCount) {
+    el.radarZtCount.textContent = (s.zt_count !== null && s.zt_count !== undefined) ? `${s.zt_count}家` : '--';
+  }
+  if (el.radarDtCount) {
+    el.radarDtCount.textContent = (s.dt_count !== null && s.dt_count !== undefined) ? `${s.dt_count}家` : '--';
+  }
+  if (el.radarBrokenRate) {
+    el.radarBrokenRate.textContent = (s.broken_board_rate !== null && s.broken_board_rate !== undefined) ? `${s.broken_board_rate}%` : '--';
+  }
+  if (el.radarMaxHeight) {
+    el.radarMaxHeight.textContent = (s.max_height !== null && s.max_height !== undefined && s.max_height > 0) ? `${s.max_height}板 🏆` : '--';
+  }
 
   if (el.sentimentLadderChips) {
     const echelons = s.echelons || [];
@@ -969,9 +1062,9 @@ function renderSentimentRadar(s) {
         const more = count > 1 ? `<span class="chip-more">+${count - 1}</span>` : '';
         const titleTooltip = `${ech.label} (${count}只): ${stocks.map(st => st.name).join('、')}`;
         return `
-          <div class="ladder-chip-item" onclick="openDrawer('${code}')" title="${titleTooltip}">
-            <strong class="chip-h">${ech.label}</strong>
-            <span class="chip-name">${name}</span>
+          <div class="ladder-chip-item" onclick="openDrawer('${escapeJsArg(code)}')" title="${escapeHtml(titleTooltip)}">
+            <strong class="chip-h">${escapeHtml(ech.label)}</strong>
+            <span class="chip-name">${escapeHtml(name)}</span>
             ${more}
           </div>
         `;
@@ -1798,10 +1891,11 @@ async function refreshData(manual = false) {
       if (el.marketFullDatetime) el.marketFullDatetime.textContent = fullDt;
       if (el.matrixTimeVal) el.matrixTimeVal.textContent = fullDt;
 
-      // 静默为前6只高频关注标的预热历史估值缓存，保证用户点击详情秒开
-      if (state.quotes && state.quotes.length) {
-        state.quotes.slice(0, 6).forEach((s, idx) => {
-          setTimeout(() => prefetchStockHistory(s.code), (idx + 1) * 350);
+      // 仅在首屏加载时为前 4 只标的低并发预热历史缓存，避免每次轮询重复挂定时器
+      if (!state.hasPrefetchedInitial && state.quotes && state.quotes.length) {
+        state.hasPrefetchedInitial = true;
+        state.quotes.slice(0, 4).forEach((s, idx) => {
+          setTimeout(() => prefetchStockHistory(s.code), (idx + 1) * 600);
         });
       }
     }
@@ -1825,25 +1919,28 @@ async function refreshData(manual = false) {
       renderNews();
     }
 
-    // 获取并渲染宏观与风格罗盘数据
-    try {
-      const compResp = await fetch('/api/macro/compass');
-      if (compResp.ok) {
-        const compData = await compResp.json();
-        if (compData.status === 'success') {
-          renderMacroCompass(compData.data);
+    // 仅首屏或手动刷新时拉取宏观罗盘，日常由 WebSocket TICK 广播同步
+    if (!state.hasLoadedMacroCompass || manual) {
+      try {
+        const compResp = await fetch('/api/macro/compass');
+        if (compResp.ok) {
+          const compData = await compResp.json();
+          if (compData.status === 'success') {
+            state.hasLoadedMacroCompass = true;
+            renderMacroCompass(compData.data);
+          }
         }
-      }
-    } catch (e) {}
+      } catch (e) {}
+    }
 
     // 智能局部更新（若无结构变化则执行微补丁更新）
     smartUpdateMatrix();
 
-    // If detail drawer is open, refresh its specs
+    // 若详情抽屉打开，仅局部刷新实时指标卡，避免重绘图表打断用户缩放视野
     if (state.activeDetailCode) {
       const activeStock = state.quotes.find(q => q.code === state.activeDetailCode);
       if (activeStock) {
-        loadStockDetail(state.activeDetailCode);
+        renderDrawerRealtimeSpecs(activeStock);
       }
     }
   } catch (err) {
@@ -3051,11 +3148,11 @@ function renderTable(items) {
     const formattedLow = stock.low ? formatPrice({ ...stock, price: stock.low }) : formattedPrice;
 
     return `
-      <tr class="${!stock.enabled ? 'is-disabled' : ''}" data-code="${stock.code}" onclick="handleCardClick(event, '${stock.code}')" style="cursor: pointer;">
-        <td><strong class="stock-code" style="color:#fff;">${stock.code}</strong></td>
-        <td><strong>${stock.name}</strong></td>
-        <td><span class="${badge.className}">${badge.text}</span></td>
-        <td><span class="${getGroupTagClass(stock)}">${stock.group || '自选'}</span></td>
+      <tr class="${!stock.enabled ? 'is-disabled' : ''}" data-code="${escapeHtml(stock.code)}" onclick="handleCardClick(event, '${escapeJsArg(stock.code)}')" style="cursor: pointer;">
+        <td><strong class="stock-code" style="color:var(--text-main);">${escapeHtml(stock.code)}</strong></td>
+        <td><strong>${escapeHtml(stock.name)}</strong></td>
+        <td><span class="${badge.className}">${escapeHtml(badge.text)}</span></td>
+        <td><span class="${getGroupTagClass(stock)}">${escapeHtml(stock.group || '自选')}</span></td>
         <td class="text-right"><span style="font-family: var(--font-mono); font-weight:700; ${colorStyle}">${currency}${formattedPrice}</span></td>
         <td class="text-right"><span style="font-family: var(--font-mono); font-weight:700; ${colorStyle}">${sign}${pct.toFixed(2)}%</span></td>
         <td class="text-right" style="font-family: var(--font-mono);">${formattedHigh}</td>
@@ -3107,13 +3204,13 @@ function renderAlerts() {
     const icon = isUp ? '🚀' : '📉';
 
     return `
-      <div class="feed-card" onclick="openDrawer('${a.code}')" style="cursor: pointer;">
+      <div class="feed-card" onclick="openDrawer('${escapeJsArg(a.code)}')" style="cursor: pointer;">
         <div class="feed-top">
-          <span class="${tagClass}">${a.level}</span>
-          <span class="feed-time">🕒 ${a.time}</span>
+          <span class="${tagClass}">${escapeHtml(a.level)}</span>
+          <span class="feed-time">🕒 ${escapeHtml(a.time)}</span>
         </div>
-        <div class="feed-title">${icon} ${a.name} (${a.code})</div>
-        <div class="feed-body">${a.message}</div>
+        <div class="feed-title">${icon} ${escapeHtml(a.name)} (${escapeHtml(a.code)})</div>
+        <div class="feed-body">${escapeHtml(a.message)}</div>
       </div>
     `;
   }).join('');
@@ -3134,15 +3231,16 @@ function renderAnnouncements() {
   }
 
   container.innerHTML = state.announcements.map(ann => {
+    const href = safeUrl(ann.url);
     return `
-      <div class="feed-card" onclick="openDrawer('${ann.code}')" style="cursor: pointer;">
+      <div class="feed-card" onclick="openDrawer('${escapeJsArg(ann.code)}')" style="cursor: pointer;">
         <div class="feed-top">
           <span class="feed-tag tag-info">巨潮官方信披</span>
-          <span class="feed-time">📅 ${ann.time}</span>
+          <span class="feed-time">📅 ${escapeHtml(ann.time)}</span>
         </div>
-        <div class="feed-title">${ann.name} (${ann.code})</div>
-        <div class="feed-body">${ann.title}</div>
-        ${ann.url ? `<a href="${ann.url}" target="_blank" onclick="event.stopPropagation();" class="feed-link">📄 下载查看公告原文 (PDF) &rarr;</a>` : ''}
+        <div class="feed-title">${escapeHtml(ann.name)} (${escapeHtml(ann.code)})</div>
+        <div class="feed-body">${escapeHtml(ann.title)}</div>
+        ${href ? `<a href="${href}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();" class="feed-link">📄 下载查看公告原文 (PDF) &rarr;</a>` : ''}
       </div>
     `;
   }).join('');
@@ -3184,9 +3282,9 @@ function renderNews() {
       container.innerHTML = `
         <div class="empty-state" style="padding: 40px 16px;">
           <span class="empty-icon">🎯</span>
-          <p style="font-weight: 600; color: #fff;">当前 7x24 电报流中暂无直接提及自选标的</p>
+          <p style="font-weight: 600; color: var(--text-main);">当前 7x24 电报流中暂无直接提及自选标的</p>
           <p style="font-size: 11px; color: var(--text-dim); margin-top: 4px; line-height: 1.6;">
-            已为您保持毫秒级轮询监听（已扫描 ${totalCount} 条电报）<br>
+            已为您保持高频轮询监听（已扫描 ${totalCount} 条电报）<br>
             可点击下方按钮切换查看全市场宏观政策与行业动态。
           </p>
           <button class="action-chip" onclick="switchNewsFilter('all')" style="margin-top: 12px; font-size: 11px; padding: 4px 12px;">
@@ -3209,17 +3307,17 @@ function renderNews() {
     const isHit = n.is_hit && n.matched_stocks && n.matched_stocks.length;
     const firstStock = isHit ? n.matched_stocks[0] : null;
     const cardClass = isHit ? 'feed-card is-hit' : 'feed-card';
-    const clickAttr = firstStock ? `onclick="openDrawer('${firstStock.code}')" style="cursor: pointer;"` : '';
+    const clickAttr = firstStock ? `onclick="openDrawer('${escapeJsArg(firstStock.code)}')" style="cursor: pointer;"` : '';
 
     const hitTags = isHit ? n.matched_stocks.map(s => `
-      <span class="feed-hit-tag" onclick="event.stopPropagation(); openDrawer('${s.code}')" title="点击查看 ${s.name} 详情">
-        🎯 命中自选: ${s.name} (${s.code})
+      <span class="feed-hit-tag" onclick="event.stopPropagation(); openDrawer('${escapeJsArg(s.code)}')" title="点击查看 ${escapeHtml(s.name)} 详情">
+        🎯 命中自选: ${escapeHtml(s.name)} (${escapeHtml(s.code)})
       </span>
     `).join(' ') : `<span class="feed-tag tag-info">7x24快讯</span>`;
 
-    const starsCount = n.impact_stars || (isHit ? 4 : 2);
+    const starsCount = Math.min(5, Math.max(0, Number(n.impact_stars || (isHit ? 4 : 2))));
     const starsHtml = `<span class="news-stars-badge" title="AIHOT 影响度评级: ${starsCount}星">${'★'.repeat(starsCount)}${'☆'.repeat(5 - starsCount)}</span>`;
-    const chainHtml = n.chain_path ? `<div class="news-chain-tag" title="产业链传导链条">⛓️ ${n.chain_path}</div>` : '';
+    const chainHtml = n.chain_path ? `<div class="news-chain-tag" title="产业链传导链条">⛓️ ${escapeHtml(n.chain_path)}</div>` : '';
 
     return `
       <div class="${cardClass}" ${clickAttr}>
@@ -3228,10 +3326,10 @@ function renderNews() {
             ${starsHtml}
             ${hitTags}
           </div>
-          <span class="feed-time">⚡ ${n.datetime || n.time}</span>
+          <span class="feed-time">⚡ ${escapeHtml(n.datetime || n.time)}</span>
         </div>
-        ${n.title ? `<div class="feed-title">${n.title}</div>` : ''}
-        <div class="feed-body">${n.body || n.content}</div>
+        ${n.title ? `<div class="feed-title">${escapeHtml(n.title)}</div>` : ''}
+        <div class="feed-body">${escapeHtml(n.body || n.content)}</div>
         ${chainHtml}
       </div>
     `;
@@ -3243,7 +3341,11 @@ function renderNews() {
 // ==========================================
 window.toggleStockEnabled = async function(code, enabled) {
   try {
-    await fetch(`/api/watchlist/${encodeURIComponent(code)}?enabled=${enabled}`, { method: 'PATCH' });
+    await apiRequest(`/api/watchlist/${encodeURIComponent(code)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: Boolean(enabled) })
+    });
     const target = state.quotes.find(q => q.code === code);
     if (target) target.enabled = enabled;
     renderMatrix();

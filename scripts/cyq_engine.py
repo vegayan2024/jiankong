@@ -118,27 +118,33 @@ def compute_cyq(klines: List[Dict[str, Any]], latest_price: Optional[float] = No
     # 2. 加权平均成本 (Average Cost)
     avg_cost = sum(bin_prices[i] * chips[i] for i in range(num_bins))
 
-    # 3. 分位数计算 (P5, P15, P50, P85, P95)
+    # 3. 分位数计算 (P5, P15, P50, P85, P95) - 使用显式 None 哨兵避免首箱/中箱边界误判
     cum = 0.0
-    p5 = bin_prices[0]
-    p15 = bin_prices[0]
-    p50 = bin_prices[num_bins // 2]
-    p85 = bin_prices[-1]
-    p95 = bin_prices[-1]
+    p5 = None
+    p15 = None
+    p50 = None
+    p85 = None
+    p95 = None
 
     for i in range(num_bins):
         cum += chips[i]
-        if cum >= 0.05 and p5 == bin_prices[0]:
+        if p5 is None and cum >= 0.05:
             p5 = bin_prices[i]
-        if cum >= 0.15 and p15 == bin_prices[0]:
+        if p15 is None and cum >= 0.15:
             p15 = bin_prices[i]
-        if cum >= 0.50 and p50 == bin_prices[num_bins // 2]:
+        if p50 is None and cum >= 0.50:
             p50 = bin_prices[i]
-        if cum >= 0.85 and p85 == bin_prices[-1]:
+        if p85 is None and cum >= 0.85:
             p85 = bin_prices[i]
-        if cum >= 0.95 and p95 == bin_prices[-1]:
+        if p95 is None and cum >= 0.95:
             p95 = bin_prices[i]
             break
+
+    p5 = bin_prices[0] if p5 is None else p5
+    p15 = bin_prices[0] if p15 is None else p15
+    p50 = bin_prices[num_bins // 2] if p50 is None else p50
+    p85 = bin_prices[-1] if p85 is None else p85
+    p95 = bin_prices[-1] if p95 is None else p95
 
     conc_90 = round(((p95 - p5) / (p95 + p5) * 100.0), 2) if (p95 + p5) > 0 else 0.0
     conc_70 = round(((p85 - p15) / (p85 + p15) * 100.0), 2) if (p85 + p15) > 0 else 0.0
@@ -159,6 +165,7 @@ def compute_cyq(klines: List[Dict[str, Any]], latest_price: Optional[float] = No
 
     return {
         "status": "success",
+        "turnover_mode": "volume_approximated",
         "latest_price": round(cur_price, 2),
         "profit_ratio": profit_ratio,
         "avg_cost": round(avg_cost, 2),
