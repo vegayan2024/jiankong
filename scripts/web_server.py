@@ -104,7 +104,6 @@ def dispatch_alert_push(al: dict):
     try:
         title = f"【异动预警】{al['name']} ({al['code']})"
         content = (
-            f"• 预警标的: {al['name']} ({al['code']})\n"
             f"• 最新现价: {al['price']} 元 (今日涨跌: {al['pct_change']:+.2f}%)\n"
             f"• 触发条件: {al['message']}\n"
             f"• 监控分组: {al.get('group', '自选')}"

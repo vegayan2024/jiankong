@@ -78,3 +78,10 @@ def test_pushplus_same_content_hourly_limit(tmp_path):
         n.send("同标题", "完全相同内容", stock_code="600519.SH", event_type=f"E{i}")
         n.flush(timeout=5)
     assert len(calls) == 3
+
+
+def test_push_config_bool_false_overrides_default(tmp_path):
+    n = _make(tmp_path, window_seconds=1)
+    assert n.config["channels"]["console"] is False
+    assert n.config["channels"]["desktop_toast"] is False
+

@@ -6,6 +6,8 @@ import pytest
 @pytest.fixture(autouse=True)
 def _block_real_pushplus(monkeypatch):
     from scripts.push_notifier import PushNotifier
+    import subprocess
     monkeypatch.setattr(PushNotifier, "_send_pushplus",
                         lambda self, token, title, content, url=None: (True, "pytest stub"))
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: None)
     yield

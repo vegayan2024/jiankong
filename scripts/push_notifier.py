@@ -73,6 +73,7 @@ class PushNotifier:
         self._pp_cond = threading.Condition()
         self._pp_queue: deque = deque()
         self._pp_worker: Optional[threading.Thread] = None
+        self._pp_inflight = False
         self._pp_req_times: deque = deque()        # 最近请求时间戳 (含失败请求)
         self._pp_cooldown_until = 0.0
         self._pp_content_hits: Dict[str, List[float]] = {}
@@ -122,7 +123,7 @@ class PushNotifier:
                 default_config["channels"] = env_channels
                 # 嵌套 channels 增量合并：若 JSON 中为空但已从 .env 读取到有效值，则保留 .env 中的有效值
                 for ck, cv in user_channels.items():
-                    if cv or not env_channels.get(ck):
+                    if isinstance(cv, bool) or cv or not env_channels.get(ck):
                         env_channels[ck] = cv
             except Exception as e:
                 logger.warning(f"读取推送配置 {self.config_path} 异常: {e}")
@@ -405,46 +406,52 @@ class PushNotifier:
                     over_quota = True
                 else:
                     over_quota = False
+                    self._pp_inflight = True
                     self._pp_req_times.append(time.time())
                     self._pp_daily_count += 1
                     self._save_pp_quota()
 
-            if over_quota:
-                reason = f"今日 PushPlus 请求已达上限 {self.pp_limits['daily_max']} 次 (官方日限 200)，为防封禁已停止微信推送，本批 {len(batch)} 条仅本地提示"
-                logger.error(f"[PushNotifier] {reason}")
-                if self._pp_quota_notified_date != self._pp_daily_date:
-                    self._pp_quota_notified_date = self._pp_daily_date
-                    self._notify_pp_failure(batch[0]["title"], reason)
-                continue
+            try:
+                if over_quota:
+                    reason = f"今日 PushPlus 请求已达上限 {self.pp_limits['daily_max']} 次 (官方日限 200)，为防封禁已停止微信推送，本批 {len(batch)} 条仅本地提示"
+                    logger.error(f"[PushNotifier] {reason}")
+                    if self._pp_quota_notified_date != self._pp_daily_date:
+                        self._pp_quota_notified_date = self._pp_daily_date
+                        self._notify_pp_failure(batch[0]["title"], reason)
+                    continue
 
-            title, content, url = self._merge_pp_batch(batch)
-            if not self._check_same_content(content):
-                # 未发请求，回退计数
+                title, content, url = self._merge_pp_batch(batch)
+                if not self._check_same_content(content):
+                    # 未发请求，回退计数
+                    with self._pp_cond:
+                        if self._pp_req_times:
+                            self._pp_req_times.pop()
+                        self._pp_daily_count = max(0, self._pp_daily_count - 1)
+                        self._save_pp_quota()
+                    logger.warning(f"[PushNotifier] 相同内容 1 小时内已达 {self.pp_limits['same_content_per_hour']} 条上限，跳过: {title}")
+                    continue
+
+                ok, msg = self._send_pushplus(batch[0]["token"], title, content, url)
+                if ok:
+                    logger.info(f"[PushNotifier] ✅ 第一顺位 PushPlus 推送成功: {title}")
+                    continue
+
+                if "频率" in msg or "code=999" in msg:
+                    retry_items = [dict(it, retry=it["retry"] + 1) for it in batch if it["retry"] < self.pp_limits["max_retry"]]
+                    dropped = len(batch) - len(retry_items)
+                    with self._pp_cond:
+                        self._pp_cooldown_until = time.time() + self.pp_limits["cooldown_on_reject_seconds"]
+                        self._pp_queue.extendleft(reversed(retry_items))
+                        self._save_pp_quota()
+                    logger.warning(f"[PushNotifier] PushPlus 限流拒绝，冷却 {self.pp_limits['cooldown_on_reject_seconds']}s 后重发 {len(retry_items)} 条: {msg}")
+                    if dropped:
+                        self._notify_pp_failure(title, f"{msg} (重试 {self.pp_limits['max_retry']} 次仍被拒，放弃 {dropped} 条)")
+                else:
+                    self._notify_pp_failure(title, msg)
+            finally:
                 with self._pp_cond:
-                    if self._pp_req_times:
-                        self._pp_req_times.pop()
-                    self._pp_daily_count = max(0, self._pp_daily_count - 1)
-                    self._save_pp_quota()
-                logger.warning(f"[PushNotifier] 相同内容 1 小时内已达 {self.pp_limits['same_content_per_hour']} 条上限，跳过: {title}")
-                continue
-
-            ok, msg = self._send_pushplus(batch[0]["token"], title, content, url)
-            if ok:
-                logger.info(f"[PushNotifier] ✅ 第一顺位 PushPlus 推送成功: {title}")
-                continue
-
-            if "频率" in msg or "code=999" in msg:
-                retry_items = [dict(it, retry=it["retry"] + 1) for it in batch if it["retry"] < self.pp_limits["max_retry"]]
-                dropped = len(batch) - len(retry_items)
-                with self._pp_cond:
-                    self._pp_cooldown_until = time.time() + self.pp_limits["cooldown_on_reject_seconds"]
-                    self._pp_queue.extendleft(reversed(retry_items))
-                    self._save_pp_quota()
-                logger.warning(f"[PushNotifier] PushPlus 限流拒绝，冷却 {self.pp_limits['cooldown_on_reject_seconds']}s 后重发 {len(retry_items)} 条: {msg}")
-                if dropped:
-                    self._notify_pp_failure(title, f"{msg} (重试 {self.pp_limits['max_retry']} 次仍被拒，放弃 {dropped} 条)")
-            else:
-                self._notify_pp_failure(title, msg)
+                    self._pp_inflight = False
+                    self._pp_cond.notify_all()
 
     def _check_same_content(self, content: str) -> bool:
         """相同内容 1 小时内最多 N 条"""
@@ -461,16 +468,15 @@ class PushNotifier:
         return True
 
     def flush(self, timeout: float = 30.0) -> bool:
-        """等待 PushPlus 队列发送完毕 (脚本单次运行/测试用)"""
+        """等待 PushPlus 队列与在途请求全部发送完毕 (脚本单次运行/测试用)"""
         deadline = time.time() + timeout
-        while time.time() < deadline:
-            with self._pp_cond:
-                if not self._pp_queue:
-                    break
-            time.sleep(0.2)
-        time.sleep(0.5)  # 等待在途请求返回
         with self._pp_cond:
-            return not self._pp_queue
+            while self._pp_queue or self._pp_inflight:
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    return False
+                self._pp_cond.wait(timeout=min(remaining, 0.5))
+            return True
 
     @staticmethod
     def _merge_pp_batch(batch: List[Dict[str, Any]]) -> Tuple[str, str, Optional[str]]:
