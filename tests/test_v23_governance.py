@@ -73,6 +73,50 @@ def test_p0_sentiment_engine_real_broken_board_rate_and_partial():
     assert "跌停池不可用" in (res["error"] or "")
 
 
+def test_sentiment_ladder_merges_prev_day_streaks_and_dedupes():
+    """连板梯队: 当日池去重 + 承接上一交易日未封板高标 (证通电子 6板未回封 / 常山北明 5->6 晋级)"""
+    today_df = pd.DataFrame([
+        {"代码": "000158", "名称": "常山北明", "连板数": 6, "所属行业": "IT服务"},
+        {"代码": "000158", "名称": "常山北明", "连板数": 6, "所属行业": "IT服务"},  # 东财重复行
+        {"代码": "600001", "名称": "甲股", "连板数": 1, "所属行业": "化工"},
+    ])
+    prev_df = pd.DataFrame([
+        {"代码": "002197", "名称": "证通电子", "连板数": 6, "所属行业": "计算机"},
+        {"代码": "000158", "名称": "常山北明", "连板数": 5, "所属行业": "IT服务"},
+        {"代码": "002261", "名称": "拓维信息", "连板数": 5, "所属行业": "软件"},
+        {"代码": "600009", "名称": "首板断", "连板数": 1, "所属行业": "化工"},
+    ])
+    zb_df = pd.DataFrame([{"代码": "002261", "名称": "拓维信息"}])
+
+    def fake_em(fn, label, *args, **kwargs):
+        if "stock_zt_pool_em(20261203)" in label:
+            return today_df
+        if "stock_zt_pool_em(" in label:
+            return prev_df
+        if "stock_zt_pool_zbgc_em" in label:
+            return zb_df
+        if "stock_zt_pool_dtgc_em" in label:
+            return pd.DataFrame()
+        return None
+
+    eng = SentimentEngine()
+    with patch("scripts.sentiment_engine._call_em_throttled", side_effect=fake_em), \
+         patch.object(SentimentEngine, "_fetch_pool_with_fallback_date", return_value=(today_df, "2026-12-03", None)), \
+         patch("scripts.market_session.get_prev_trading_date", return_value="2026-12-02"):
+        res = eng.get_sentiment_summary()
+
+    assert res["zt_count"] == 2
+    assert res["max_height"] == 6
+    assert res["prev_max_height"] == 6
+    assert res["pending_count"] == 2
+    tiers = {e["height"]: e for e in res["echelons"]}
+    six = {s["code"]: s["status"] for s in tiers[6]["stocks"]}
+    assert six == {"000158": "晋级", "002197": "未封板"}
+    assert tiers[6]["stocks"][0]["code"] == "000158"
+    assert {s["code"]: s["status"] for s in tiers[5]["stocks"]} == {"002261": "炸板"}
+    assert all(s["code"] != "600009" for e in res["echelons"] for s in e["stocks"])
+
+
 def test_p0_watchlist_patch_contract_and_persistence():
     """P0: PATCH /api/watchlist/{code} JSON Body 契约与原子持久化"""
     import scripts.web_server as ws

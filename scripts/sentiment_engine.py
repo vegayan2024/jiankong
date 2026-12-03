@@ -3,6 +3,7 @@
 QUANT RADAR (Jiankong) - A股短线情绪周期与连板梯队量化引擎
 ======================================================
 数据源：AkShare 东方财富涨停板池 (stock_zt_pool_em) / 跌停板池 (stock_zt_pool_dtgc_em) / 炸板池 (stock_zt_pool_zbgc_em)
+连板梯队口径：当日涨停池 ∪ 上一交易日涨停池中 ≥2 连板但当日未封板者(按上一收盘高度挂入并标注 炸板/未封板)。
 所有东财请求统一经过 stock_history_provider.reserve_eastmoney_slot() 令牌桶限流保护。
 
 真实性铁律 (V2.3 治理)：
@@ -99,6 +100,13 @@ class SentimentEngine:
                     "echelons": [],
                 }
 
+            code_col = "代码" if "代码" in zt_df.columns else zt_df.columns[1]
+            name_col = "名称" if "名称" in zt_df.columns else zt_df.columns[2]
+            lbc_col = "连板数" if "连板数" in zt_df.columns else (zt_df.columns[14] if len(zt_df.columns) > 14 else None)
+            industry_col = "所属行业" if "所属行业" in zt_df.columns else (zt_df.columns[15] if len(zt_df.columns) > 15 else None)
+
+            # 东财涨停池偶发返回重复行 (实测 20261127)，按代码去重，避免涨停家数虚增
+            zt_df = zt_df.drop_duplicates(subset=[code_col], keep="first")
             zt_count = len(zt_df)
             date_compact = trade_date.replace("-", "")
             partial_warnings: List[str] = []
@@ -117,10 +125,15 @@ class SentimentEngine:
             # 3. 尝试获取真实炸板池并计算真实炸板率（失败置 None，绝不写死 18.5%）
             broken_count: Optional[int] = None
             broken_board_rate: Optional[float] = None
+            zb_codes: set = set()
             try:
                 zb_df = _call_em_throttled(
                     ak.stock_zt_pool_zbgc_em, f"ak.stock_zt_pool_zbgc_em({date_compact})", date=date_compact
                 )
+                if zb_df is not None and not zb_df.empty:
+                    zb_code_col = "代码" if "代码" in zb_df.columns else zb_df.columns[1]
+                    zb_df = zb_df.drop_duplicates(subset=[zb_code_col], keep="first")
+                    zb_codes = set(zb_df[zb_code_col].astype(str))
                 broken_count = len(zb_df) if zb_df is not None else 0
                 denom = zt_count + broken_count
                 broken_board_rate = round((broken_count / denom) * 100.0, 1) if denom > 0 else 0.0
@@ -128,15 +141,30 @@ class SentimentEngine:
                 partial_warnings.append(f"炸板池不可用: {e}")
                 logger.debug(f"炸板池拉取失败 ({date_compact}): {e}")
 
+            # 3b. 拉取上一交易日涨停池，承接"截至上一收盘仍在连板、但本交易日尚未封板"的个股
+            #     (否则盘中梯队只含当日已封板股，昨日高标未回封即从梯队消失，与收盘口径不一致)
+            prev_trade_date: Optional[str] = None
+            prev_df = None
+            try:
+                try:
+                    from scripts.market_session import get_prev_trading_date
+                except ImportError:
+                    from market_session import get_prev_trading_date
+                td_obj = datetime.strptime(trade_date, "%Y-%m-%d").date()
+                prev_trade_date = get_prev_trading_date(as_of=td_obj, market="SH")
+                prev_compact = prev_trade_date.replace("-", "")
+                prev_df = _call_em_throttled(
+                    ak.stock_zt_pool_em, f"ak.stock_zt_pool_em({prev_compact})", date=prev_compact
+                )
+            except Exception as e:
+                partial_warnings.append(f"上一交易日涨停池不可用(梯队仅含当日封板股): {e}")
+                logger.debug(f"上一交易日涨停池拉取失败: {e}")
+
             # 4. 连板梯队统计
             echelons_map: Dict[int, List[Dict[str, Any]]] = {}
             max_height = 0
             top_stocks: List[Dict[str, Any]] = []
-
-            code_col = "代码" if "代码" in zt_df.columns else zt_df.columns[1]
-            name_col = "名称" if "名称" in zt_df.columns else zt_df.columns[2]
-            lbc_col = "连板数" if "连板数" in zt_df.columns else (zt_df.columns[14] if len(zt_df.columns) > 14 else None)
-            industry_col = "所属行业" if "所属行业" in zt_df.columns else (zt_df.columns[15] if len(zt_df.columns) > 15 else None)
+            today_codes = set()
 
             for _, row in zt_df.iterrows():
                 code = str(row[code_col])
@@ -146,21 +174,54 @@ class SentimentEngine:
                 except Exception:
                     lbc = 1
                 industry = str(row[industry_col]) if industry_col else "其他"
+                today_codes.add(code)
 
                 if lbc > max_height:
                     max_height = lbc
 
                 echelons_map.setdefault(lbc, []).append({
-                    "code": code, "name": name, "lbc": lbc, "industry": industry
+                    "code": code, "name": name, "lbc": lbc, "industry": industry,
+                    "status": "首板" if lbc <= 1 else "晋级",
                 })
 
+            # 上一交易日 >=2 连板且本交易日未封板者：按其上一收盘连板高度挂入梯队，标注"炸板"/"未封板"
+            # 注：已停牌个股不在近两日涨停池中，本口径无法覆盖
+            prev_max_height = 0
+            pending_count = 0
+            if prev_df is not None and not prev_df.empty:
+                p_code_col = "代码" if "代码" in prev_df.columns else prev_df.columns[1]
+                p_name_col = "名称" if "名称" in prev_df.columns else prev_df.columns[2]
+                p_lbc_col = "连板数" if "连板数" in prev_df.columns else (prev_df.columns[14] if len(prev_df.columns) > 14 else None)
+                p_ind_col = "所属行业" if "所属行业" in prev_df.columns else (prev_df.columns[15] if len(prev_df.columns) > 15 else None)
+                prev_df = prev_df.drop_duplicates(subset=[p_code_col], keep="first")
+                for _, row in prev_df.iterrows():
+                    try:
+                        p_lbc = int(row[p_lbc_col]) if p_lbc_col else 1
+                    except Exception:
+                        p_lbc = 1
+                    prev_max_height = max(prev_max_height, p_lbc)
+                    code = str(row[p_code_col])
+                    if p_lbc < 2 or code in today_codes:
+                        continue
+                    pending_count += 1
+                    echelons_map.setdefault(p_lbc, []).append({
+                        "code": code,
+                        "name": str(row[p_name_col]),
+                        "lbc": p_lbc,
+                        "industry": str(row[p_ind_col]) if p_ind_col else "其他",
+                        "status": "炸板" if code in zb_codes else "未封板",
+                    })
+
+            status_rank = {"晋级": 0, "首板": 0, "炸板": 1, "未封板": 2}
             for h in sorted(echelons_map.keys(), reverse=True):
-                stocks = echelons_map[h]
+                stocks = sorted(echelons_map[h], key=lambda s: status_rank.get(s.get("status"), 9))
+                promoted = sum(1 for s in stocks if s.get("status") in ("晋级", "首板"))
                 top_stocks.append({
                     "height": h,
                     "label": f"{h}连板" if h > 1 else "首板",
                     "count": len(stocks),
-                    "stocks": stocks[:6]
+                    "promoted_count": promoted,
+                    "stocks": stocks[:20]
                 })
 
             # 5. 基于真实涨停家数的市场情绪温度计 (0~100)
@@ -191,12 +252,15 @@ class SentimentEngine:
                 "broken_count": broken_count,
                 "broken_board_rate": broken_board_rate,
                 "max_height": max_height,
+                "prev_trade_date": prev_trade_date,
+                "prev_max_height": prev_max_height if prev_df is not None else None,
+                "pending_count": pending_count,
                 "sentiment_score": sentiment_score,
                 "sentiment_phase": phase,
                 "sentiment_icon": icon,
                 "sentiment_color": color,
                 "sentiment_desc": desc,
-                "echelons": top_stocks[:5],
+                "echelons": top_stocks[:6],  # 承接昨日高标后档位增多，放宽至6档以保留首板档
             }
 
             with self._lock:

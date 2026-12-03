@@ -1060,7 +1060,7 @@ function renderSentimentRadar(s) {
         const name = firstStock ? firstStock.name : '';
         const code = firstStock ? firstStock.code : '';
         const more = count > 1 ? `<span class="chip-more">+${count - 1}</span>` : '';
-        const titleTooltip = `${ech.label} (${count}只): ${stocks.map(st => st.name).join('、')}`;
+        const titleTooltip = `${ech.label} (${count}只): ${stocks.map(st => (st.status === '炸板' || st.status === '未封板') ? `${st.name}(${st.status})` : st.name).join('、')}`;
         return `
           <div class="ladder-chip-item" onclick="openDrawer('${escapeJsArg(code)}')" title="${escapeHtml(titleTooltip)}">
             <strong class="chip-h">${escapeHtml(ech.label)}</strong>
