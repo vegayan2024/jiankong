@@ -70,6 +70,8 @@ class WatchlistItemUpdate(BaseModel):
     enabled: Optional[bool] = Field(None, description="是否启用")
     threshold: Optional[float] = Field(None, ge=0.1, le=50.0, description="异动报警阈值 (%)")
     group: Optional[str] = Field(None, min_length=1, description="所属分组")
+    cost_price: Optional[float] = Field(None, ge=0.0, description="持仓成本价 (0表示清除)")
+    shares: Optional[float] = Field(None, ge=0.0, description="持仓股数 (0表示清除)")
 
 
 # ==============================================================================

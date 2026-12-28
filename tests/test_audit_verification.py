@@ -272,3 +272,56 @@ def test_13_hk_2026_12_28_trading_and_truthfulness():
         "SMM 上海有色网消息", "新浪财经·7x24快讯", "market_quote"
     )
     assert s_name == "新浪财经·7x24快讯" and s_type == "market_quote"
+
+
+def test_14_failover_breadth_attribution_and_pnl():
+    """14. 多源熔断备援、新浪解析、预警归因与持仓盈亏单元测试"""
+    from scripts.quote_provider import SourceCircuitBreaker, parse_sina_lines
+    from scripts.alert_engine import _TYPE_LABELS
+    from scripts.web_server import _build_alert_attribution
+
+    cb = SourceCircuitBreaker(failure_threshold=2, recovery_timeout=10.0)
+    assert cb.allow_primary(now=0.0) is True
+    assert cb.record_failure(now=1.0) is False
+    assert cb.record_failure(now=2.0) is True
+    assert cb.allow_primary(now=5.0) is False
+    assert cb.allow_primary(now=13.0) is True
+    cb.record_success()
+    assert cb.status(now=14.0)["state"] == "closed"
+
+    sina_lines = [
+        'var hq_str_sh600519="贵州茅台,1531.03,1531.49,1526.41,1548.58,1519.00,0,0,1888023,2894426320,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2026-12-28,11:30:00,00,";'
+    ]
+    smap = {"sh600519": {"code": "600519.SH", "name": "贵州茅台"}}
+    parsed = parse_sina_lines(sina_lines, smap, "2026-12-28", "12:00:00", "2026-12-28 12:00:00")
+    assert "600519.SH" in parsed
+    assert parsed["600519.SH"]["quote_source"] == "sina_fallback"
+    assert parsed["600519.SH"]["price"] == 1526.41
+
+    assert "turnover_rate" in _TYPE_LABELS and "volume_ratio" in _TYPE_LABELS
+    attr = _build_alert_attribution("600519.SH", "贵州茅台", {"volume_ratio": 1.36, "turnover_rate": 0.15, "amplitude": 1.93})
+    assert "量比 1.36" in attr["summary"]
+
+
+def test_15_orderbook_and_minute_parser():
+    """15. 腾讯五档盘口解析与分时接口数据结构测试"""
+    from scripts.quote_provider import parse_tencent_lines
+    parts = [""] * 50
+    parts[1] = "三维化学"
+    parts[3] = "4.60"
+    parts[4] = "4.61"
+    parts[9], parts[10] = "4.59", "120"
+    parts[11], parts[12] = "4.58", "300"
+    parts[19], parts[20] = "4.60", "80"
+    parts[21], parts[22] = "4.61", "210"
+    parts[30] = "20261228113000"
+    parts[32] = "-0.22"
+    parts[33] = "4.68"
+    parts[34] = "4.55"
+    line = f'v_sz002469="{"~".join(parts)}";'
+    smap = {"sz002469": {"code": "002469.SZ", "name": "三维化学"}}
+    parsed = parse_tencent_lines([line], smap, "2026-12-28", "12:00:00", "2026-12-28 12:00:00")
+    ob = parsed["002469.SZ"]["orderbook"]
+    assert ob is not None
+    assert ob["bids"][0] == [4.59, 120]
+    assert ob["asks"][0] == [4.60, 80]

@@ -62,6 +62,7 @@ from scripts.alert_engine import alert_engine
 from scripts.market_session import get_market_session, is_trading_day
 from scripts.push_notifier import push_notifier
 from scripts.health_monitor import health_monitor
+from scripts.quote_provider import fetch_chunk_with_failover, fetch_minute_data, tencent_breaker
 from scripts.models import (
     StockQuoteResponse,
     WatchlistItemCreate,
@@ -99,14 +100,50 @@ watchlist_manager = WatchlistManager(filepath=JIANKONG_DIR / "watchlist.json")
 WEB_DIR = JIANKONG_DIR / "web"
 
 
+def _build_alert_attribution(code: str, name: str, metrics: Dict[str, Any]) -> Dict[str, Any]:
+    """构建异动预警的量价特征与关联事件归因 (公告/快讯)。"""
+    vp_parts = []
+    if metrics.get("volume_ratio") is not None:
+        vp_parts.append(f"量比 {metrics['volume_ratio']:.2f}")
+    if metrics.get("turnover_rate") is not None:
+        vp_parts.append(f"换手 {metrics['turnover_rate']:.2f}%")
+    if metrics.get("amplitude") is not None:
+        vp_parts.append(f"振幅 {metrics['amplitude']:.2f}%")
+
+    event_hit = None
+    bare = code.split(".")[0]
+    for ann in recent_announcements[:40]:
+        if ann.get("code") == code or (name and name in str(ann.get("name", ""))):
+            event_hit = f"[公告] {ann.get('title', '')[:48]}"
+            break
+    if not event_hit:
+        for nw in recent_news[:60]:
+            text_blob = f"{nw.get('title', '')} {nw.get('content', '')}"
+            if (name and name in text_blob) or (bare and bare in text_blob):
+                event_hit = f"[快讯] {nw.get('title', '')[:48]}"
+                break
+
+    summary_parts = []
+    if vp_parts:
+        summary_parts.append(" | ".join(vp_parts))
+    if event_hit:
+        summary_parts.append(event_hit)
+    return {
+        "volume_price": " | ".join(vp_parts) if vp_parts else None,
+        "event": event_hit,
+        "summary": " · ".join(summary_parts) if summary_parts else None,
+    }
+
+
 def dispatch_alert_push(al: dict):
     """异步向微信 PushPlus 等通道推送异动警报"""
     try:
         title = f"【异动预警】{al['name']} ({al['code']})"
+        attr_line = f"\n• 量价与归因: {al['attribution']['summary']}" if (al.get("attribution") and al["attribution"].get("summary")) else ""
         content = (
             f"• 最新现价: {al['price']} 元 (今日涨跌: {al['pct_change']:+.2f}%)\n"
             f"• 触发条件: {al['message']}\n"
-            f"• 监控分组: {al.get('group', '自选')}"
+            f"• 监控分组: {al.get('group', '自选')}{attr_line}"
         )
         push_notifier.send(
             title=title,
@@ -266,126 +303,116 @@ def _fetch_single_chunk(chunk_items: List[Dict[str, Any]], now_ts: float, now_st
             t_sym = f"{s['market'].lower()}{s['symbol']}"
         symbols_map[t_sym] = s
 
-    url = f"http://qt.gtimg.cn/q={','.join(symbols_map.keys())}"
     chunk_quotes = {}
     chunk_alerts = []
 
     try:
-        resp = http_session.get(url, timeout=3.5)
-        if resp.status_code == 200:
-            lines = resp.content.decode("gbk", errors="ignore").splitlines()
-            for line in lines:
-                line = line.strip()
-                if not line or "=" not in line:
-                    continue
-                k, v = line.split("=", 1)
-                t_sym = k.replace("v_", "").strip()
-                if t_sym not in symbols_map:
-                    continue
+        parsed_map, used_source = fetch_chunk_with_failover(
+            http_session, symbols_map, today_str, now_str, full_datetime_str
+        )
+        for code, qdata in parsed_map.items():
+            cfg = qdata["cfg"]
+            asset_type = cfg.get("asset_type", "stock")
+            name = qdata["name"]
+            price = qdata["price"]
+            prev_close = qdata["prev_close"]
+            pct_change = qdata["pct_change"]
+            high_p = qdata["high"]
+            low_p = qdata["low"]
+            volume = qdata["volume"]
+            amount = qdata["amount"]
+            turnover_rate = qdata.get("turnover_rate")
+            amplitude = qdata.get("amplitude")
+            volume_ratio = qdata.get("volume_ratio")
 
-                cfg = symbols_map[t_sym]
-                parts = v.strip('";').split("~")
-                if len(parts) < 33:
-                    continue
+            threshold = cfg.get("alert_threshold_pct", 3.0)
+            is_enabled = cfg.get("enabled", True)
 
-                code = cfg["code"]
-                asset_type = cfg.get("asset_type", "stock")
-                name = parts[1].strip() or cfg.get("name", "")
-                try:
-                    price = float(parts[3]) if parts[3] else 0.0
-                except (ValueError, IndexError):
-                    price = 0.0
-
-                if price <= 0:
-                    continue
-
-                prev_close = float(parts[4]) if len(parts) > 4 and parts[4] else 0.0
-                pct_change = float(parts[32]) if len(parts) > 32 and parts[32] else 0.0
-                high_p = float(parts[33]) if len(parts) > 33 and parts[33] else price
-                low_p = float(parts[34]) if len(parts) > 34 and parts[34] else price
-                volume = float(parts[6]) if len(parts) > 6 and parts[6] else 0.0
-                amount = float(parts[37]) if len(parts) > 37 and parts[37] else 0.0
-
-                # 解析腾讯报文 parts[30] 真实行情时间戳 (A股: YYYYMMDDHHMMSS, 港股: YYYY/MM/DD HH:MM:SS)
-                raw_q_ts = parts[30].strip() if len(parts) > 30 and parts[30] else ""
-                q_date, q_time, q_datetime = today_str, now_str, full_datetime_str
-                if raw_q_ts:
-                    if len(raw_q_ts) == 14 and raw_q_ts.isdigit():
-                        q_date = f"{raw_q_ts[0:4]}-{raw_q_ts[4:6]}-{raw_q_ts[6:8]}"
-                        q_time = f"{raw_q_ts[8:10]}:{raw_q_ts[10:12]}:{raw_q_ts[12:14]}"
-                        q_datetime = f"{q_date} {q_time}"
-                    elif "/" in raw_q_ts and " " in raw_q_ts:
-                        d_part, t_part = raw_q_ts.split(" ", 1)
-                        q_date = d_part.replace("/", "-")
-                        q_time = t_part.strip()[:8]
-                        q_datetime = f"{q_date} {q_time}"
-
-                threshold = cfg.get("alert_threshold_pct", 3.0)
-                is_enabled = cfg.get("enabled", True)
-
-                # 警报触发判断：借鉴 PanWatch 组合条件预警引擎 (向后兼容单阈值，含冷却/每日上限/防重门禁)
-                if is_enabled:
-                    metrics = {
-                        "price": price, "pct_change": pct_change, "volume": volume,
-                        "amount": amount, "high": high_p, "low": low_p, "prev_close": prev_close
-                    }
-                    code_upper = str(code).upper()
-                    market_val = str(cfg.get("market", "")).upper()
-                    if not market_val:
-                        if code_upper.endswith(".HK") or (len(code_upper) == 5 and code_upper.isdigit()):
-                            market_val = "HK"
-                        elif code_upper.endswith(".SH"):
-                            market_val = "SH"
-                        elif code_upper.endswith(".SZ"):
-                            market_val = "SZ"
-                        elif code_upper.endswith(".BJ"):
-                            market_val = "BJ"
-                        else:
-                            market_val = "SH"
-
-                    cur_sess = get_market_session()
-                    is_stock_trading = cur_sess.get("hk", {}).get("is_trading", False) if market_val == "HK" else cur_sess.get("cn", {}).get("is_trading", False)
-                    alert_core = alert_engine.evaluate_and_gate(cfg, metrics, now_ts=now_ts, is_trading=is_stock_trading)
-                    if alert_core:
-                        matched_txt = "；".join(alert_core.get("matched_conditions", []))
-                        chunk_alerts.append({
-                            "id": alert_core["id"],
-                            "time": full_datetime_str,
-                            "date": today_str,
-                            "time_short": now_str,
-                            "code": code,
-                            "name": name,
-                            "asset_type": asset_type,
-                            "type": alert_core["type"],
-                            "level": alert_core["level"],
-                            "message": f"{name} 触发{alert_core['rule']}预警：{matched_txt}",
-                            "price": price,
-                            "pct_change": pct_change,
-                            "group": cfg.get("group", "自选"),
-                            "matched_conditions": alert_core.get("matched_conditions", [])
-                        })
-
-                chunk_quotes[code] = {
-                    "code": code,
-                    "symbol": cfg["symbol"],
-                    "market": cfg["market"],
-                    "name": name,
-                    "group": cfg.get("group", "自选"),
-                    "asset_type": asset_type,
-                    "price": price,
-                    "prev_close": prev_close,
-                    "pct_change": pct_change,
-                    "high": high_p,
-                    "low": low_p,
-                    "volume": volume,
-                    "amount": amount,
-                    "threshold": threshold,
-                    "enabled": is_enabled,
-                    "update_time": q_time,
-                    "update_datetime": q_datetime,
-                    "update_date": q_date,
-                    "fetched_at": full_datetime_str
+            if is_enabled:
+                metrics = {
+                    "price": price, "pct_change": pct_change, "volume": volume,
+                    "amount": amount, "high": high_p, "low": low_p, "prev_close": prev_close,
                 }
+                if turnover_rate is not None:
+                    metrics["turnover_rate"] = turnover_rate
+                if volume_ratio is not None:
+                    metrics["volume_ratio"] = volume_ratio
+                if amplitude is not None:
+                    metrics["amplitude"] = amplitude
+
+                code_upper = str(code).upper()
+                market_val = str(cfg.get("market", "")).upper()
+                if not market_val:
+                    if code_upper.endswith(".HK") or (len(code_upper) == 5 and code_upper.isdigit()):
+                        market_val = "HK"
+                    elif code_upper.endswith(".SH"):
+                        market_val = "SH"
+                    elif code_upper.endswith(".SZ"):
+                        market_val = "SZ"
+                    elif code_upper.endswith(".BJ"):
+                        market_val = "BJ"
+                    else:
+                        market_val = "SH"
+
+                cur_sess = get_market_session()
+                is_stock_trading = cur_sess.get("hk", {}).get("is_trading", False) if market_val == "HK" else cur_sess.get("cn", {}).get("is_trading", False)
+                alert_core = alert_engine.evaluate_and_gate(cfg, metrics, now_ts=now_ts, is_trading=is_stock_trading)
+                if alert_core:
+                    matched_txt = "；".join(alert_core.get("matched_conditions", []))
+                    attribution = _build_alert_attribution(code, name, metrics)
+                    chunk_alerts.append({
+                        "id": alert_core["id"],
+                        "time": full_datetime_str,
+                        "date": today_str,
+                        "time_short": now_str,
+                        "code": code,
+                        "name": name,
+                        "asset_type": asset_type,
+                        "type": alert_core["type"],
+                        "level": alert_core["level"],
+                        "message": f"{name} 触发{alert_core['rule']}预警：{matched_txt}",
+                        "price": price,
+                        "pct_change": pct_change,
+                        "group": cfg.get("group", "自选"),
+                        "matched_conditions": alert_core.get("matched_conditions", []),
+                        "attribution": attribution,
+                    })
+
+            cost_price = cfg.get("cost_price")
+            shares = cfg.get("shares")
+            pnl_pct = round((price - cost_price) / cost_price * 100.0, 2) if (cost_price and cost_price > 0) else None
+            pnl_amount = round((price - cost_price) * shares, 2) if (cost_price and cost_price > 0 and shares and shares > 0) else None
+
+            chunk_quotes[code] = {
+                "code": code,
+                "symbol": cfg["symbol"],
+                "market": cfg["market"],
+                "name": name,
+                "group": cfg.get("group", "自选"),
+                "asset_type": asset_type,
+                "price": price,
+                "prev_close": prev_close,
+                "pct_change": pct_change,
+                "high": high_p,
+                "low": low_p,
+                "volume": volume,
+                "amount": amount,
+                "turnover_rate": turnover_rate,
+                "amplitude": amplitude,
+                "volume_ratio": volume_ratio,
+                "orderbook": qdata.get("orderbook"),
+                "threshold": threshold,
+                "enabled": is_enabled,
+                "cost_price": cost_price,
+                "shares": shares,
+                "pnl_pct": pnl_pct,
+                "pnl_amount": pnl_amount,
+                "quote_source": used_source,
+                "update_time": qdata["update_time"],
+                "update_datetime": qdata["update_datetime"],
+                "update_date": qdata["update_date"],
+                "fetched_at": full_datetime_str,
+            }
     except Exception as e:
         logger.warning(f"并发块行情拉取异常: {e}")
 
@@ -498,6 +525,10 @@ def fetch_cninfo_announcements_sync():
                         else:
                             formatted_pub_time = f"{today_str} {now_str}"
 
+                        risk_kws = ("减持", "问询函", "关注函", "警示函", "处罚", "亏损", "退市", "诉讼", "冻结", "违约", "质押")
+                        cat_kws = ("回购", "增持", "预增", "扭亏", "中标", "签署", "重大合同", "分红", "获批", "专利")
+                        sig_tag = "risk" if any(k in title for k in risk_kws) else ("catalyst" if any(k in title for k in cat_kws) else None)
+
                         ann_entry = {
                             "id": ann_id,
                             "time": formatted_pub_time,
@@ -506,6 +537,7 @@ def fetch_cninfo_announcements_sync():
                             "name": stock["name"],
                             "title": title,
                             "url": full_url,
+                            "signal_tag": sig_tag,
                             "source": "巨潮资讯 (CNINFO)"
                         }
                         recent_announcements.insert(0, ann_entry)
@@ -792,7 +824,7 @@ def get_feature_flags() -> Dict[str, Any]:
 async def get_system_health():
     """系统运行健康与数据源可观测性中心 (V2.3 阶段三)"""
     from scripts.stock_history_provider import CACHE_DIR as HIST_CACHE_DIR
-    return health_monitor.get_snapshot(
+    snap = health_monitor.get_snapshot(
         watchlist_total=len(watchlist_manager.snapshot_items()),
         quotes_cached=len(cached_quotes),
         ws_connections=len(ws_manager.connections),
@@ -802,6 +834,8 @@ async def get_system_health():
         kline_db_path=HIST_CACHE_DIR / "kline_cache.db",
         market_session=get_market_session(),
     )
+    snap["quote_breaker"] = tencent_breaker.status()
+    return snap
 
 
 @app.get("/api/features")
@@ -1206,7 +1240,12 @@ async def remove_stock(code: str):
 @app.patch("/api/watchlist/{code}", response_model=StandardApiResponse)
 async def update_stock(code: str, req: WatchlistItemUpdate):
     item = watchlist_manager.update_item(
-        code, enabled=req.enabled, threshold=req.threshold, group=req.group
+        code,
+        enabled=req.enabled,
+        threshold=req.threshold,
+        group=req.group,
+        cost_price=req.cost_price,
+        shares=req.shares,
     )
     if not item:
         raise HTTPException(status_code=404, detail="未找到该标的")
@@ -1218,6 +1257,15 @@ async def update_stock(code: str, req: WatchlistItemUpdate):
             cached_quotes[code]["threshold"] = req.threshold
         if req.group is not None:
             cached_quotes[code]["group"] = req.group
+        if req.cost_price is not None:
+            cached_quotes[code]["cost_price"] = item.get("cost_price")
+        if req.shares is not None:
+            cached_quotes[code]["shares"] = item.get("shares")
+        cp = cached_quotes[code].get("cost_price")
+        sh = cached_quotes[code].get("shares")
+        pr = cached_quotes[code].get("price", 0.0)
+        cached_quotes[code]["pnl_pct"] = round((pr - cp) / cp * 100.0, 2) if (cp and cp > 0 and pr > 0) else None
+        cached_quotes[code]["pnl_amount"] = round((pr - cp) * sh, 2) if (cp and cp > 0 and sh and sh > 0 and pr > 0) else None
 
     return StandardApiResponse(status="success", data=item)
 
@@ -1298,6 +1346,26 @@ async def get_stock_detail(code: str):
             "alerts": matched_alerts[:15]
         }
     }
+
+
+@app.get("/api/stock/{code}/minute")
+async def get_stock_minute_endpoint(code: str):
+    """获取标的当日分时走势 (价格、均价线与每分钟成交量)"""
+    try:
+        code_u = str(code).strip().upper()
+        if code_u in SPECIAL_INDICES:
+            t_sym = SPECIAL_INDICES[code_u]["tencent"]
+        else:
+            norm = normalize_stock_code(code_u)
+            if not norm:
+                raise ValueError(f"无法识别的代码: {code}")
+            t_sym = norm.get("tencent_symbol") or f"{norm['market'].lower()}{norm['symbol']}"
+        prev_close = cached_quotes[code_u].get("prev_close") if code_u in cached_quotes else None
+        res = await asyncio.to_thread(fetch_minute_data, http_session, t_sym, prev_close)
+        return {"status": "success", "code": code_u, **res}
+    except Exception as e:
+        logger.warning(f"获取标的 {code} 当日分时失败: {e}")
+        return {"status": "error", "message": str(e), "points": []}
 
 
 @app.get("/api/stock/{code}/history")

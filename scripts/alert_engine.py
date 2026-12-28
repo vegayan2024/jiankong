@@ -37,6 +37,9 @@ _TYPE_LABELS = {
     "high": "最高价",
     "low": "最低价",
     "prev_close": "昨收",
+    "turnover_rate": "换手率%",
+    "volume_ratio": "量比",
+    "amplitude": "振幅%",
 }
 
 _OPS = (">", ">=", "<", "<=", "==", "!=", "between")

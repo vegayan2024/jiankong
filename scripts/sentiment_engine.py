@@ -68,6 +68,106 @@ class SentimentEngine:
 
         return None, None, last_err or "东财涨停板池返回空数据"
 
+    def _fetch_market_breadth(self) -> Dict[str, Any]:
+        """获取 A股两市实时涨跌分布与总成交额 (走东财令牌桶限流，失败如实返回 None)。"""
+        now = time.monotonic()
+        with self._lock:
+            b_cache = getattr(self, "_breadth_cache", None)
+            b_time = getattr(self, "_breadth_time", 0.0)
+            if b_cache and (now - b_time) < 15.0:
+                return b_cache
+
+        import requests as _req
+        url = "https://push2.eastmoney.com/api/qt/ulist.np/get"
+        params = {
+            "fltt": 2,
+            "secids": "1.000001,0.399001",
+            "fields": "f12,f14,f6,f104,f105,f106",
+        }
+        try:
+            def _do_req():
+                return _req.get(
+                    url,
+                    params=params,
+                    headers={"User-Agent": "Mozilla/5.0", "Referer": "https://quote.eastmoney.com/"},
+                    timeout=5.0,
+                )
+
+            resp = _call_em_throttled(_do_req, "eastmoney.market_breadth")
+            if resp.status_code == 200:
+                diff = ((resp.json() or {}).get("data") or {}).get("diff") or []
+                up_total, down_total, flat_total, amt_total = 0, 0, 0, 0.0
+                valid_cnt = 0
+                for item in diff:
+                    u = item.get("f104")
+                    d = item.get("f105")
+                    fl = item.get("f106")
+                    amt = item.get("f6")
+                    if u is not None and d is not None:
+                        up_total += int(u)
+                        down_total += int(d)
+                        flat_total += int(fl or 0)
+                        amt_total += float(amt or 0.0)
+                        valid_cnt += 1
+                if valid_cnt > 0:
+                    # 顺带拉取全市场涨跌幅区间分布 (东财 getTopicZDFenBu)
+                    dist_list = None
+                    try:
+                        zdf_url = "https://push2ex.eastmoney.com/getTopicZDFenBu?cb=&ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt"
+                        zdf_resp = _call_em_throttled(
+                            lambda: _req.get(zdf_url, headers={"User-Agent": "Mozilla/5.0", "Referer": "https://quote.eastmoney.com/"}, timeout=4.0),
+                            "eastmoney.zdf_fenbu",
+                        )
+                        if zdf_resp.status_code == 200:
+                            fenbu = ((zdf_resp.json() or {}).get("data") or {}).get("fenbu") or []
+                            b_map = {}
+                            for entry in fenbu:
+                                if isinstance(entry, dict):
+                                    for k, v in entry.items():
+                                        try:
+                                            b_map[int(k)] = int(v)
+                                        except Exception:
+                                            pass
+                            if b_map:
+                                labels = {
+                                    -11: "跌停", -10: "-10%", -9: "-9%", -8: "-8%", -7: "-7%", -6: "-6%", -5: "-5%",
+                                    -4: "-4%", -3: "-3%", -2: "-2%", -1: "-1%", 0: "平盘",
+                                    1: "+1%", 2: "+2%", 3: "+3%", 4: "+4%", 5: "+5%", 6: "+6%", 7: "+7%", 8: "+8%", 9: "+9%", 10: "+10%", 11: "涨停",
+                                }
+                                dist_list = [
+                                    {"bucket": bk, "label": labels.get(bk, str(bk)), "count": b_map.get(bk, 0)}
+                                    for bk in sorted(b_map.keys())
+                                ]
+                    except Exception as de:
+                        logger.debug(f"涨跌幅分布直方图跳过: {de}")
+
+                    res = {
+                        "status": "success",
+                        "up_count": up_total,
+                        "down_count": down_total,
+                        "flat_count": flat_total,
+                        "total_count": up_total + down_total + flat_total,
+                        "total_amount_yi": round(amt_total / 1e8, 2),
+                        "distribution": dist_list,
+                        "source": "东方财富两市概况",
+                    }
+                    with self._lock:
+                        self._breadth_cache = res
+                        self._breadth_time = now
+                    return res
+        except Exception as e:
+            logger.debug(f"全市场涨跌分布获取失败: {e}")
+
+        return {
+            "status": "unavailable",
+            "up_count": None,
+            "down_count": None,
+            "flat_count": None,
+            "total_count": None,
+            "total_amount_yi": None,
+            "source": None,
+        }
+
     def get_sentiment_summary(self) -> Dict[str, Any]:
         """获取当前市场情绪周期聚合数据（100% 真实值或显式错误/缺失，绝不编造）"""
         now = time.time()
@@ -245,6 +345,7 @@ class SentimentEngine:
                 desc = f"涨停{zt_count}家 / 跌停{dt_count if dt_count is not None else '--'}家，短线亏钱效应占优"
 
             is_stale = (trade_date != datetime.now().strftime("%Y-%m-%d"))
+            breadth = self._fetch_market_breadth()
             summary = {
                 "status": "partial" if partial_warnings else "success",
                 "source": "AkShare/东方财富涨停·跌停·炸板池",
@@ -265,6 +366,7 @@ class SentimentEngine:
                 "sentiment_icon": icon,
                 "sentiment_color": color,
                 "sentiment_desc": desc,
+                "market_breadth": breadth,
                 "echelons": top_stocks[:6],  # 承接昨日高标后档位增多，放宽至6档以保留首板档
             }
 

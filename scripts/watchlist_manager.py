@@ -295,7 +295,8 @@ class WatchlistManager:
         return None
 
     def update_item(self, query: str, enabled: Optional[bool] = None,
-                    threshold: Optional[float] = None, group: Optional[str] = None) -> Optional[Dict[str, Any]]:
+                    threshold: Optional[float] = None, group: Optional[str] = None,
+                    cost_price: Optional[float] = None, shares: Optional[float] = None) -> Optional[Dict[str, Any]]:
         """线程安全地局部更新标的字段并原子落盘。"""
         with self._lock:
             item = self.find(query)
@@ -307,6 +308,16 @@ class WatchlistManager:
                 item["alert_threshold_pct"] = threshold
             if group is not None:
                 item["group"] = group
+            if cost_price is not None:
+                if cost_price <= 0:
+                    item.pop("cost_price", None)
+                else:
+                    item["cost_price"] = round(float(cost_price), 4)
+            if shares is not None:
+                if shares <= 0:
+                    item.pop("shares", None)
+                else:
+                    item["shares"] = float(shares)
             self.save()
             return dict(item)
 

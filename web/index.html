@@ -84,6 +84,15 @@
       </div>
 
       <div class="nav-right">
+        <button id="btn-cmd-palette" class="btn btn-secondary" title="万能命令面板 (Ctrl + K)" style="font-family:var(--font-mono); font-size:11.5px;">
+          ⌘K
+        </button>
+        <button id="btn-sound-toggle" class="btn btn-secondary btn-icon" title="开启/关闭异动提示音与桌面通知">
+          <span id="sound-icon">🔔</span>
+        </button>
+        <button id="btn-daily-recap" class="btn btn-secondary" title="生成当日客观复盘简报">
+          📝 复盘简报
+        </button>
         <button id="btn-add-stock" class="btn btn-primary">
           <span>+</span> 添加监控标的
         </button>
@@ -123,6 +132,8 @@
           <button class="seg-btn active" data-view="grouped" title="同类型/板块分排归并陈列 (推荐)">⊞ 分组排</button>
           <button class="seg-btn" data-view="card" title="平铺网格视图">▦ 网格</button>
           <button class="seg-btn" data-view="table" title="紧凑数据表视图">▤ 列表</button>
+          <button class="seg-btn" data-view="mini" title="极简高密度盯盘视图 (含持仓盈亏)">⚡ 极简</button>
+          <button class="seg-btn" data-view="heatmap" title="板块与个股涨跌幅矩形树图 (Treemap)">🗺️ 热力图</button>
           <button class="seg-btn" data-view="docking" id="btn-view-docking" title="自由分屏编排工作区 (Gridstack)">🗔 自由分屏</button>
         </div>
       </div>
@@ -143,6 +154,12 @@
       <div id="ah-core-indices-list" class="ah-core-indices-list">
         <span class="ah-idx-loading">正在同步 A股/港股 核心指数...</span>
       </div>
+    </div>
+
+    <!-- 早盘集合竞价试盘异动条 (9:15-9:25 自动显示) -->
+    <div id="call-auction-bar" class="call-auction-bar" style="display:none;">
+      <div class="ah-bar-label" style="color:#b45309;">🌅 竞价试盘</div>
+      <div id="call-auction-list" class="ah-core-indices-list"></div>
     </div>
 
     <!-- A股短线情绪周期与连板梯队全景看板 (高密度专业短线雷达) -->
@@ -177,6 +194,19 @@
         <div class="s-metric-box">
           <span class="s-label">最高连板</span>
           <span id="radar-max-height" class="s-val lbc-purple">--</span>
+        </div>
+        <div class="s-metric-box" id="breadth-box" style="min-width:130px; cursor:pointer;" title="点击查看全市场涨跌幅区间分布直方图">
+          <span class="s-label">两市涨跌分布 📊</span>
+          <span id="radar-breadth-text" class="s-val" style="font-size:11.5px;">-- / --</span>
+          <div class="breadth-bar" id="radar-breadth-bar" title="全市场上涨/平盘/下跌家数分布">
+            <div class="breadth-up" id="breadth-up-bar" style="width:0%;"></div>
+            <div class="breadth-flat" id="breadth-flat-bar" style="width:0%;"></div>
+            <div class="breadth-down" id="breadth-down-bar" style="width:0%;"></div>
+          </div>
+        </div>
+        <div class="s-metric-box">
+          <span class="s-label">两市成交额</span>
+          <span id="radar-total-amount" class="s-val" style="color:var(--accent-blue);">--</span>
         </div>
       </div>
 
@@ -549,6 +579,19 @@
             </div>
             <p class="field-tip" style="margin-top:6px;">当该标的单日涨跌幅达到或超过此比例时，将推送高优预警。</p>
           </div>
+          <div class="form-row" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border-subtle);">
+            <label class="form-label">持仓跟踪 (可选 · 持久化至 watchlist.json)</label>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:6px;">
+              <div>
+                <span style="font-size:11px; color:var(--text-muted);">成本价 (0=清除)</span>
+                <input type="number" id="th-input-cost" class="form-input" min="0" step="0.001" placeholder="例: 12.50" style="width:100%; margin-top:3px;">
+              </div>
+              <div>
+                <span style="font-size:11px; color:var(--text-muted);">持仓股数 (0=清除)</span>
+                <input type="number" id="th-input-shares" class="form-input" min="0" step="100" placeholder="例: 1000" style="width:100%; margin-top:3px;">
+              </div>
+            </div>
+          </div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" id="btn-cancel-th">取消</button>
@@ -559,6 +602,45 @@
 
     <!-- 问财热点二级内容：板块头部代表公司悬浮面板 (点击热度卡片展开) -->
     <div id="board-leaders-pop" class="board-pop" style="display:none;"></div>
+
+    <!-- 弹窗：全市场涨跌幅分布直方图 -->
+    <div id="modal-breadth-dist" class="modal-overlay" style="display:none;">
+      <div class="modal-window" style="width:620px; max-width:95vw;">
+        <div class="modal-header">
+          <h3 class="modal-title">📊 A股全市场涨跌幅区间分布直方图</h3>
+          <button class="close-btn" id="btn-close-breadth">✕</button>
+        </div>
+        <div class="modal-body">
+          <div id="breadth-dist-summary" style="font-size:12px; color:var(--text-secondary); margin-bottom:8px;"></div>
+          <div id="breadth-dist-chart" style="width:100%; height:280px;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 弹窗：Ctrl+K 万能命令面板 -->
+    <div id="modal-cmd-palette" class="cmd-palette-overlay" style="display:none;">
+      <div class="cmd-palette-box">
+        <input type="text" id="cmd-palette-input" class="cmd-palette-input" placeholder="输入代码/名称直达详情，或输入指令 (热力图 / 极简 / 复盘 / 刷新)..." autocomplete="off">
+        <div id="cmd-palette-list" class="cmd-palette-list"></div>
+      </div>
+    </div>
+
+    <!-- 弹窗：盘后客观复盘简报 -->
+    <div id="modal-daily-recap" class="modal-overlay" style="display:none;">
+      <div class="modal-window" style="width:640px; max-width:95vw;">
+        <div class="modal-header">
+          <h3 class="modal-title">📝 当日盘面客观复盘简报 (基于实时流水)</h3>
+          <button class="close-btn" id="btn-close-recap">✕</button>
+        </div>
+        <div class="modal-body">
+          <textarea id="recap-textarea" class="recap-textarea" readonly></textarea>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" id="btn-close-recap-2">关闭</button>
+          <button type="button" class="btn btn-primary" id="btn-copy-recap">📋 一键复制 Markdown</button>
+        </div>
+      </div>
+    </div>
 
     <!-- 抽屉：标的深度详情 -->
     <div id="drawer-overlay" class="drawer-overlay" style="display:none;"></div>
@@ -642,16 +724,17 @@
           <!-- 图表控制器与维度选择 -->
           <div class="chart-toolbar">
             <div class="chart-tabs-group" id="chart-mode-tabs">
+              <button class="chart-ctrl-btn" data-mode="minute">⏱️ 今日分时</button>
               <button class="chart-ctrl-btn active" data-mode="all">📈 综合全景 (走势+PE+PB+ROE)</button>
               <button class="chart-ctrl-btn" data-mode="price">📉 股价走势 (上市至今)</button>
               <button class="chart-ctrl-btn" data-mode="valuation">💎 估值轨迹 (PE & PB)</button>
               <button class="chart-ctrl-btn" data-mode="roe">🏆 净资产收益率 (ROE)</button>
             </div>
 
-            <!-- 双引擎切换开关 (符合零风险灰度回退纪律) -->
+            <!-- 双引擎切换开关 (默认经典ECharts以支持走势+PE+PB+ROE同图全景) -->
             <div class="engine-toggle-group" id="chart-engine-toggle">
-              <button class="engine-btn active" data-engine="kline" id="btn-engine-kline" title="极速Canvas专业K线、十字光标与技术指标">📊 专业KLineChart</button>
-              <button class="engine-btn" data-engine="echarts" id="btn-engine-echarts" title="经典多轴时序折线全景图">📈 经典ECharts</button>
+              <button class="engine-btn" data-engine="kline" id="btn-engine-kline" title="极速Canvas专业K线、十字光标与技术指标">📊 专业KLineChart</button>
+              <button class="engine-btn active" data-engine="echarts" id="btn-engine-echarts" title="经典多轴时序折线全景图 (支持PE/PB/ROE同图)">📈 经典ECharts</button>
             </div>
 
             <div class="chart-range-group" id="chart-range-tabs">
@@ -673,8 +756,8 @@
             </div>
           </div>
 
-          <!-- 走势与指标图例说明条 (高对比度区分) -->
-          <div class="chart-legend-banner">
+          <!-- 走势与指标图例说明条 (随引擎动态切换) -->
+          <div class="chart-legend-banner" id="chart-legend-banner">
             <span class="legend-chip"><span class="legend-dot dot-price"></span> 股票走势线 (半透明深蓝)</span>
             <span class="legend-chip"><span class="legend-dot dot-pe"></span> 市盈率 PE (赤红)</span>
             <span class="legend-chip"><span class="legend-dot dot-pb"></span> 市净率 PB (翡翠绿)</span>
@@ -738,6 +821,8 @@
         <div>
           <div style="font-size:11px; font-weight:600; color:var(--text-dim); margin-bottom:8px;">实时量价关键指标</div>
           <div id="drawer-specs" class="spec-grid"></div>
+        <!-- 实时五档盘口 (A股个股/ETF) -->
+        <div id="drawer-orderbook" class="drawer-orderbook" style="display:none;"></div>
         </div>
 
         <!-- 专属异动警报 -->
