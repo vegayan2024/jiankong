@@ -194,7 +194,7 @@ class AlertEngine:
                 else:
                     is_trading = get_cn_session(cur_dt).get("is_trading", False)
             except Exception:
-                is_trading = True
+                is_trading = False
 
         if not is_trading:
             return None

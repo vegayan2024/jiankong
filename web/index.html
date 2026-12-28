@@ -30,36 +30,35 @@
           </button>
         </div>
 
-        <div class="market-datetime-pill" title="全市场实时行情基准日期与时间">
-          <span class="pulse-dot"></span>
+        <div class="market-datetime-pill" id="market-datetime-pill" title="全市场实时行情基准日期与时间">
+          <span class="pulse-dot" id="ws-pulse-dot"></span>
           <span class="dt-label">行情基准</span>
           <span id="market-full-datetime" class="dt-val">--:--:--</span>
           <!-- 交易时段标注徽章：秒级当前时间点 + 交易时间/非交易时间 -->
-          <span id="market-session-badge" class="market-session-badge session-nontrading" title="当前交易时段 (A股)">
+          <span id="market-session-badge" class="market-session-badge session-nontrading" title="当前交易时段 (A股/港股)">
             <span id="session-live-time" class="session-time">--:--:--</span>
             <span id="session-status-text">🕒 载入中</span>
           </span>
           <span id="update-timer" style="display:none;">--:--:--</span>
         </div>
-        <!-- 宏观与风格罗盘指示徽章 (盘中实时大小盘/成长价值轮动) -->
+        <!-- 盘中风格与结构透视徽章 (A股大小盘/价值成长 + 港股风向) -->
         <div id="macro-compass-pill" class="macro-compass-pill">
           <span class="compass-icon">🧭</span>
-          <span id="compass-summary-text" class="compass-text">风格:小盘+价值</span>
+          <span id="compass-summary-text" class="compass-text">A股:--/--</span>
           <div id="compass-tooltip" class="compass-tooltip">
-            <div class="compass-tip-header">盘中风格轮动与中长期基准罗盘</div>
-            <div class="compass-tip-row"><span class="k">中长期估值基准(静态):</span><span id="tip-sentiment" class="v">低温区 (P值 16.62)</span></div>
-            <div class="compass-tip-sub" id="tip-advice">仅作中长期估值历史分位参考，区别于下方当日短线涨停情绪</div>
-            <div class="compass-tip-row"><span class="k">大小盘风格(实时):</span><span id="tip-market-cap" class="v">偏向小盘 (国证2000/中证1000 vs 沪深300)</span></div>
-            <div class="compass-tip-row"><span class="k">价值成长风格(实时):</span><span id="tip-growth-value" class="v">偏向价值 (中证红利 vs 创业板)</span></div>
-            <div class="compass-tip-sub" id="tip-intraday-status">盘中风格动量计算中...</div>
+            <div class="compass-tip-header">当日 A/H 盘面结构透视 (实时指数比价)</div>
+            <div class="compass-tip-row"><span class="k">A股大小盘分化:</span><span id="tip-market-cap" class="v">--</span></div>
+            <div class="compass-tip-row"><span class="k">A股价值成长:</span><span id="tip-growth-value" class="v">--</span></div>
+            <div class="compass-tip-row"><span class="k">港股结构风向:</span><span id="tip-hk-style" class="v">--</span></div>
+            <div class="compass-tip-sub" id="tip-intraday-status">等待实时行情计算...</div>
           </div>
         </div>
       </div>
 
       <!-- 核心统计概览看板 -->
       <div class="nav-metrics">
-        <div class="metric-item">
-          <span>监控标的:</span>
+        <div class="metric-item" title="当前自选监控池标的总数">
+          <span>自选池:</span>
           <span id="metric-total" class="metric-val">--</span>
         </div>
         <div class="metric-divider"></div>
@@ -138,38 +137,46 @@
       </div>
     </section>
 
+    <!-- A/H 核心大盘基准全景条 (实时反映当日两市真实水位) -->
+    <div id="ah-core-indices-bar" class="ah-core-indices-bar">
+      <div class="ah-bar-label">📊 A/H 核心大盘</div>
+      <div id="ah-core-indices-list" class="ah-core-indices-list">
+        <span class="ah-idx-loading">正在同步 A股/港股 核心指数...</span>
+      </div>
+    </div>
+
     <!-- A股短线情绪周期与连板梯队全景看板 (高密度专业短线雷达) -->
     <div id="sentiment-radar-bar" class="sentiment-radar-bar">
       <div class="sentiment-thermo-col">
         <div class="thermo-main-line">
-          <span id="sentiment-icon" class="thermo-icon">🚀</span>
+          <span id="sentiment-icon" class="thermo-icon">🕒</span>
           <span class="thermo-title">A股短线情绪温度:</span>
-          <span id="sentiment-score-val" class="thermo-score">62</span>
+          <span id="sentiment-score-val" class="thermo-score">--</span>
           <span class="thermo-score-unit">/100</span>
-          <span id="sentiment-phase-badge" class="sentiment-phase-tag phase-active">主升共振</span>
+          <span id="sentiment-phase-badge" class="sentiment-phase-tag">载入中</span>
         </div>
         <div class="thermo-track">
-          <div id="sentiment-meter-fill" class="thermo-fill" style="width: 62%;"></div>
+          <div id="sentiment-meter-fill" class="thermo-fill" style="width: 0%;"></div>
         </div>
-        <div class="thermo-desc" id="sentiment-desc">赚钱效应扩散，短线主线题材与龙头连板共振上行</div>
+        <div class="thermo-desc" id="sentiment-desc">正在等待实时涨跌停池与炸板率数据...</div>
       </div>
 
       <div class="sentiment-stats-col">
         <div class="s-metric-box">
           <span class="s-label">全市场涨停</span>
-          <span id="radar-zt-count" class="s-val zt-red">84家</span>
+          <span id="radar-zt-count" class="s-val zt-red">--</span>
         </div>
         <div class="s-metric-box">
           <span class="s-label">跌停家数</span>
-          <span id="radar-dt-count" class="s-val dt-green">3家</span>
+          <span id="radar-dt-count" class="s-val dt-green">--</span>
         </div>
         <div class="s-metric-box">
           <span class="s-label">封板炸板率</span>
-          <span id="radar-broken-rate" class="s-val warn-yellow">18.5%</span>
+          <span id="radar-broken-rate" class="s-val warn-yellow">--</span>
         </div>
         <div class="s-metric-box">
           <span class="s-label">最高连板</span>
-          <span id="radar-max-height" class="s-val lbc-purple">5板 🏆</span>
+          <span id="radar-max-height" class="s-val lbc-purple">--</span>
         </div>
       </div>
 
@@ -179,10 +186,7 @@
           <span class="ladder-lbl">连板天梯梯队:</span>
         </div>
         <div id="sentiment-ladder-chips" class="ladder-chips-box">
-          <span class="ladder-chip-item"><strong class="chip-h">5板</strong><span class="chip-name">海立股份</span></span>
-          <span class="ladder-chip-item"><strong class="chip-h">4板</strong><span class="chip-name">蓝丰生化</span></span>
-          <span class="ladder-chip-item"><strong class="chip-h">3板</strong><span class="chip-name">日出东方</span><span class="chip-more">+5</span></span>
-          <span class="ladder-chip-item"><strong class="chip-h">2板</strong><span class="chip-name">英洛华</span><span class="chip-more">+8</span></span>
+          <span style="color: var(--text-muted); font-size: 11px;">等待实时连板梯队...</span>
         </div>
       </div>
     </div>
@@ -352,11 +356,11 @@
             </div>
             <div class="stat-pill">
               <span id="ind-stat-high" class="stat-pill-num" style="color:#dc2626;">0</span>
-              <span class="stat-pill-lbl">重磅催化(≥8分)</span>
+              <span class="stat-pill-lbl">重磅催化(≥8.5分)</span>
             </div>
             <div class="stat-pill">
-              <span id="ind-stat-sources" class="stat-pill-num" style="color:#059669;">25+</span>
-              <span class="stat-pill-lbl">权威信源/公号</span>
+              <span id="ind-stat-sources" class="stat-pill-num" style="color:#059669;">3</span>
+              <span class="stat-pill-lbl">实时扫描信源</span>
             </div>
             <button id="btn-refresh-industry" class="btn btn-secondary" style="height:32px; font-size:11.5px;" title="立即发起全域权威信源与公号即时扫描 (后台自动周期为每 3 分钟/次)">
               <span>🔄</span> 重新评估
@@ -365,6 +369,7 @@
         </div>
       </div>
 
+      <div id="industry-stale-banner" class="industry-stale-banner" style="display:none;"></div>
       <!-- 行业分类与维度筛选栏 -->
       <section class="toolbar" style="border-top:none; margin-top:8px;">
         <div class="toolbar-left" style="flex-wrap:wrap; gap:8px;">

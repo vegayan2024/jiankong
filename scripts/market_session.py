@@ -113,7 +113,7 @@ HK_KNOWN_HOLIDAYS = {
     # 2026
     "2026-01-01", "2026-02-17", "2026-02-18", "2026-02-19", "2026-04-03",
     "2026-04-06", "2026-05-01", "2026-05-25", "2026-06-19", "2026-07-01",
-    "2026-09-28", "2026-10-01", "2026-10-19", "2026-12-25", "2026-12-28",
+    "2026-09-28", "2026-10-01", "2026-10-19", "2026-12-25",
     # 2027
     "2027-01-01", "2027-02-08", "2027-02-09", "2027-03-26", "2027-03-29",
     "2027-04-05", "2027-05-03", "2027-05-13", "2027-06-09", "2027-07-01",
@@ -316,11 +316,13 @@ def get_market_session(now: Optional[datetime] = None) -> Dict[str, Any]:
         status_icon = "🟢"
     elif cn["is_trading"]:
         status_label = "A股交易中"
-        session_label = f"A股{cn['session_label']} (港股{hk['session_label']})"
+        hk_lbl = hk["session_label"]
+        session_label = f"A股{cn['session_label']} ({hk_lbl if '港股' in hk_lbl else '港股' + hk_lbl})"
         status_icon = "🟢"
     elif hk["is_trading"]:
         status_label = "港股交易中"
-        session_label = f"港股{hk['session_label']} (A股{cn['session_label']})"
+        cn_lbl = cn["session_label"]
+        session_label = f"港股{hk['session_label']} ({cn_lbl if 'A股' in cn_lbl else 'A股' + cn_lbl})"
         status_icon = "🟢"
     elif cn["session"] in ["pre_open", "call_auction"] or hk["session"] in ["pre_open", "pos_auction", "pos_blocking"]:
         status_label = "开市前/竞价"

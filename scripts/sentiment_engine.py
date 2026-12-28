@@ -224,20 +224,25 @@ class SentimentEngine:
                     "stocks": stocks[:20]
                 })
 
-            # 5. 基于真实涨停家数的市场情绪温度计 (0~100)
-            sentiment_score = min(max(int((zt_count / 80.0) * 100), 10), 98) if zt_count > 0 else 10
-            if sentiment_score >= 80:
-                phase, icon, color = "高潮分歧", "🔥", "#ef4444"
-                desc = "市场情绪处于强亢奋高潮期，需警惕分歧回落风险"
+            # 5. 基于涨停家数、跌停家数与炸板率的综合情绪温度计 (0~100)
+            # 基准分由涨停家数贡献，跌停家数与高炸板率进行客观扣减，避免单变量误导
+            base_score = (zt_count / 80.0) * 100.0 if zt_count > 0 else 10.0
+            dt_penalty = (dt_count * 0.8) if dt_count is not None else 0.0
+            broken_penalty = max(0.0, (broken_board_rate - 20.0) * 0.4) if broken_board_rate is not None else 0.0
+            sentiment_score = min(max(int(round(base_score - dt_penalty - broken_penalty)), 5), 98)
+
+            if sentiment_score >= 75:
+                phase, icon, color = "情绪高潮", "🔥", "#ef4444"
+                desc = f"涨停{zt_count}家且亏钱效应低，短线交投活跃"
             elif sentiment_score >= 50:
-                phase, icon, color = "主升共振", "🚀", "#f97316"
-                desc = "赚钱效应扩散，短线主线题材与龙头连板共振上行"
+                phase, icon, color = "温和偏暖", "🚀", "#f97316"
+                desc = f"涨停{zt_count}家 / 跌停{dt_count if dt_count is not None else '--'}家，结构性机会为主"
             elif sentiment_score >= 30:
-                phase, icon, color = "修复回暖", "🌱", "#eab308"
-                desc = "冰点后情绪逐渐企稳回升，资金尝试打高度"
+                phase, icon, color = "震荡分化", "🌱", "#eab308"
+                desc = f"涨停{zt_count}家 / 跌停{dt_count if dt_count is not None else '--'}家，局部赚钱效应与分歧并存"
             else:
-                phase, icon, color = "冰点蓄势", "❄️", "#06b6d4"
-                desc = "连板高度受压制，短线亏钱效应加剧，静待破局龙"
+                phase, icon, color = "冰点承压", "❄️", "#06b6d4"
+                desc = f"涨停{zt_count}家 / 跌停{dt_count if dt_count is not None else '--'}家，短线亏钱效应占优"
 
             is_stale = (trade_date != datetime.now().strftime("%Y-%m-%d"))
             summary = {

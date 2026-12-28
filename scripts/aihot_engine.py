@@ -183,32 +183,8 @@ class AIHOTEngine:
 
     def detect_wechat_or_authority_source(self, text: str, default_name: str, default_type: str) -> Tuple[str, str]:
         """
-        智能识别行业官方微信公众号与行业权威发文机构。
-        若命中权威行业公号特征，升级为官方微信公众号标签。
+        保持原始抓取来源真实性：不再依据正文关键词改写来源名称或伪造官方公号标签。
         """
-        wechat_source_signatures = [
-            ("中国化工报", "中国化工报 (官方公号)", "wechat_official"),
-            ("中化新网", "中化新网 (官方公号)", "wechat_official"),
-            ("百川盈孚", "百川盈孚 (官方公号)", "wechat_official"),
-            ("中国有色金属报", "中国有色金属报 (官方公号)", "wechat_official"),
-            ("上海有色网", "SMM有色大宗 (官方公号)", "wechat_official"),
-            ("SMM", "SMM有色大宗 (官方公号)", "wechat_official"),
-            ("中国黄金报", "中国黄金报 (官方公号)", "wechat_official"),
-            ("世界黄金协会", "世界黄金协会 (官方公号)", "wechat_official"),
-            ("中国爆破行业协会", "中国爆破行业协会 (官方公号)", "wechat_official"),
-            ("中国爆破器材行业协会", "中国爆破行业协会 (官方公号)", "wechat_official"),
-            ("工信微报", "工信微报 (部委官方公号)", "wechat_official"),
-            ("集邦咨询", "TrendForce集邦咨询 (官方公号)", "wechat_official"),
-            ("TrendForce", "TrendForce集邦咨询 (官方公号)", "wechat_official"),
-            ("高工机器人", "高工机器人 (官方公号)", "wechat_official"),
-            ("高工锂电", "高工锂电 (官方公号)", "wechat_official"),
-            ("通航资源网", "通航资源网 (官方公号)", "wechat_official"),
-            ("中国稀土行业协会", "中国稀土行业协会 (权威机构)", "association"),
-            ("中国石化联合会", "中国石化联合会 (权威机构)", "association")
-        ]
-        for kw, s_name, s_type in wechat_source_signatures:
-            if kw in text:
-                return s_name, s_type
         return default_name, default_type
 
     def fetch_live_industry_feeds(self) -> List[Dict[str, Any]]:

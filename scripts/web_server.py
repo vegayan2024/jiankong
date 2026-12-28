@@ -306,6 +306,20 @@ def _fetch_single_chunk(chunk_items: List[Dict[str, Any]], now_ts: float, now_st
                 volume = float(parts[6]) if len(parts) > 6 and parts[6] else 0.0
                 amount = float(parts[37]) if len(parts) > 37 and parts[37] else 0.0
 
+                # 解析腾讯报文 parts[30] 真实行情时间戳 (A股: YYYYMMDDHHMMSS, 港股: YYYY/MM/DD HH:MM:SS)
+                raw_q_ts = parts[30].strip() if len(parts) > 30 and parts[30] else ""
+                q_date, q_time, q_datetime = today_str, now_str, full_datetime_str
+                if raw_q_ts:
+                    if len(raw_q_ts) == 14 and raw_q_ts.isdigit():
+                        q_date = f"{raw_q_ts[0:4]}-{raw_q_ts[4:6]}-{raw_q_ts[6:8]}"
+                        q_time = f"{raw_q_ts[8:10]}:{raw_q_ts[10:12]}:{raw_q_ts[12:14]}"
+                        q_datetime = f"{q_date} {q_time}"
+                    elif "/" in raw_q_ts and " " in raw_q_ts:
+                        d_part, t_part = raw_q_ts.split(" ", 1)
+                        q_date = d_part.replace("/", "-")
+                        q_time = t_part.strip()[:8]
+                        q_datetime = f"{q_date} {q_time}"
+
                 threshold = cfg.get("alert_threshold_pct", 3.0)
                 is_enabled = cfg.get("enabled", True)
 
@@ -367,9 +381,10 @@ def _fetch_single_chunk(chunk_items: List[Dict[str, Any]], now_ts: float, now_st
                     "amount": amount,
                     "threshold": threshold,
                     "enabled": is_enabled,
-                    "update_time": now_str,
-                    "update_datetime": full_datetime_str,
-                    "update_date": today_str
+                    "update_time": q_time,
+                    "update_datetime": q_datetime,
+                    "update_date": q_date,
+                    "fetched_at": full_datetime_str
                 }
     except Exception as e:
         logger.warning(f"并发块行情拉取异常: {e}")
@@ -828,7 +843,7 @@ async def get_overview(group: Optional[str] = None, market: Optional[str] = None
 
     up_count = sum(1 for q in cached_quotes.values() if q.get("pct_change", 0) > 0)
     down_count = sum(1 for q in cached_quotes.values() if q.get("pct_change", 0) < 0)
-    flat_count = len(cached_quotes) - up_count - down_count
+    flat_count = sum(1 for q in cached_quotes.values() if q.get("pct_change", 0) == 0)
 
     idx_count = sum(1 for q in cached_quotes.values() if q.get("asset_type") == "index")
     etf_count = sum(1 for q in cached_quotes.values() if q.get("asset_type") == "etf")
@@ -886,7 +901,7 @@ async def get_quotes(group: Optional[str] = None, market: Optional[str] = None,
 
     up_count = sum(1 for q in cached_quotes.values() if q.get("pct_change", 0) > 0)
     down_count = sum(1 for q in cached_quotes.values() if q.get("pct_change", 0) < 0)
-    flat_count = len(cached_quotes) - up_count - down_count
+    flat_count = sum(1 for q in cached_quotes.values() if q.get("pct_change", 0) == 0)
 
     idx_count = sum(1 for q in cached_quotes.values() if q.get("asset_type") == "index")
     etf_count = sum(1 for q in cached_quotes.values() if q.get("asset_type") == "etf")

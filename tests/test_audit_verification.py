@@ -29,19 +29,18 @@ sys.path.insert(0, str(BASE_DIR / "scripts"))
 
 
 def test_01_macro_benchmarks():
-    """1. 宏观核心基准标的测试 (国证2000 399303.SZ)"""
+    """1. 宏观核心基准标的测试 (A/H 核心宽基与风格基准)"""
     from scripts.watchlist_manager import WatchlistManager, normalize_stock_code
     wm = WatchlistManager(filepath=BASE_DIR / "watchlist.json")
     codes = [item["code"] for item in wm.items]
-    assert "399303.SZ" in codes, "未找到国证2000 (399303.SZ)"
-    assert "000922.SH" in codes, "未找到中证红利 (000922.SH)"
-    assert "HSAHP.HK" in codes, "未找到AH溢价指数 (HSAHP.HK)"
+    for req_code in ("000001.SH", "399001.SZ", "000688.SH", "399303.SZ", "000922.SH", "HSI.HK", "HSTECH.HK"):
+        assert req_code in codes, f"未找到核心基准指数 ({req_code})"
     norm_2000 = normalize_stock_code("399303.SZ")
     norm_div = normalize_stock_code("000922.SH")
-    norm_ah = normalize_stock_code("HSAHP.HK")
+    norm_hk_tech = normalize_stock_code("HSTECH.HK")
     assert norm_2000["code"] == "399303.SZ"
     assert norm_div["code"] == "000922.SH"
-    assert norm_ah["code"] == "HSAHP.HK"
+    assert norm_hk_tech["code"] == "HSTECH.HK"
 
 
 def test_02_market_session_ah_dual():
@@ -241,3 +240,35 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def test_13_hk_2026_12_28_trading_and_truthfulness():
+    """13. 2026-12-28 港股交易日校验、罗盘无编造、CYQ与来源保真测试"""
+    from datetime import date
+    from scripts.market_session import is_hk_trading_day, get_market_session
+    from scripts.macro_compass import MacroCompassEngine
+    from scripts.cyq_engine import compute_cyq
+    from scripts.aihot_engine import aihot_engine
+
+    assert is_hk_trading_day(date(2026, 12, 28)) is True, "2026-12-28 为港股正常交易日"
+    sess = get_market_session(datetime(2026, 12, 28, 11, 10, 0))
+    assert sess["hk"]["is_trading"] is True
+    assert "港股港股" not in sess["session_label"]
+
+    mc = MacroCompassEngine()
+    default_status = mc.get_full_status()
+    assert "sentiment" not in default_status
+    mc.update_from_quotes({
+        "HSI.HK": {"pct_change": -1.0},
+        "HSTECH.HK": {"pct_change": -2.5},
+    })
+    assert mc.get_full_status()["hk_style"]["bias"] == "恒指偏强"
+
+    cyq = compute_cyq([], latest_price=10.0)
+    assert cyq["status"] == "insufficient_data"
+    assert cyq["profit_ratio"] is None
+
+    s_name, s_type = aihot_engine.detect_wechat_or_authority_source(
+        "SMM 上海有色网消息", "新浪财经·7x24快讯", "market_quote"
+    )
+    assert s_name == "新浪财经·7x24快讯" and s_type == "market_quote"

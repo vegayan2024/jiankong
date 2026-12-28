@@ -1,74 +1,70 @@
 """
-QUANT RADAR (Jiankong) - 宏观与风格罗盘模块 (Macro Compass)
-融合南方基金「指数观澜」平台宏观量化理念：
-1. 市场情绪温度计 (Market Sentiment & Percentile P-Value)
-2. 大小盘轮动信号 (Large-Cap vs Small-Cap Rotation)
-3. 价值 vs 成长轮动信号 (Value vs Growth Style Rotation)
-4. 港股资金面与AH溢价参考 (Southbound Flow & AH Premium)
+QUANT RADAR (Jiankong) - 盘中风格与结构透视引擎 (Macro & Style Compass)
+仅基于实时行情计算客观的盘中风格强弱对比：
+1. A股大小盘分化 (国证2000 / 中证1000 vs 沪深300)
+2. A股价值成长分化 (中证红利 vs 创业板指 / 科创50)
+3. 港股结构风向 (恒生科技指数 vs 恒生指数)
+严禁编造历史分位 P 值、主观投资建议或未来时间戳。
 """
 
 import os
 import json
 import time
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 
 logger = logging.getLogger("macro_compass")
 logger.setLevel(logging.INFO)
 
 CACHE_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scratch", "macro_compass_cache.json")
 
+
 class MacroCompassEngine:
     """
-    宏观战术资产配置与风格罗盘引擎
-    支持：
-    1. 本地量化模型实时推算（基于自选池核心指数比价动量与估值）
-    2. 指数观澜对照与离线/可插拔校准
+    实时盘面风格与结构透视引擎（100% 基于实时行情客观计算）
     """
     def __init__(self):
         self._ensure_cache_dir()
-        self.cached_state: Dict[str, Any] = self._load_cache()
+        self.cached_state: Dict[str, Any] = self._default_state()
 
     def _ensure_cache_dir(self):
         os.makedirs(os.path.dirname(CACHE_FILE), exist_ok=True)
 
-    def _load_cache(self) -> Dict[str, Any]:
-        if os.path.exists(CACHE_FILE):
-            try:
-                with open(CACHE_FILE, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception as e:
-                logger.warning(f"读取宏观罗盘缓存失败: {e}")
-        # 默认基准状态（与观澜最新实盘对齐，可动态演进）
+    def _default_state(self) -> Dict[str, Any]:
         return {
-            "update_time": time.strftime("%Y-%m-%d 18:30:00"),
-            "sentiment": {
-                "p_value": 16.62,
-                "zone": "低温区",
-                "zone_code": "cold",  # cold / normal / hot
-                "icon": "❄️",
-                "advice": "建议超配以A500为代表的权益资产",
-                "range_desc": "近3年历史分位 16.6% (处于相对底部逆向布局区)"
-            },
+            "update_time": None,
             "market_cap_style": {
-                "bias": "小盘",
-                "bias_code": "small",  # large / small / equal
-                "bias_score": 0.65,     # [-1(大盘), 1(小盘)]
+                "bias": None,
+                "bias_code": None,
+                "bias_score": None,
                 "benchmark": "国证2000/中证1000 vs 沪深300",
-                "desc": "中小盘相对强弱动量偏强，流动性边际改善弹性占优"
+                "intraday_spread": None,
+                "intraday_status": "等待实时行情计算",
             },
             "growth_value_style": {
-                "bias": "价值",
-                "bias_code": "value",  # growth / value / balanced
-                "bias_score": -0.58,   # [-1(价值), 1(成长)]
-                "benchmark": "红利/高股息 vs 创业板/科创50",
-                "desc": "防御属性高股息与稳定现金流资产受长端利率与风险偏好青睐"
+                "bias": None,
+                "bias_code": None,
+                "bias_score": None,
+                "benchmark": "中证红利 vs 创业板指/科创50",
+                "intraday_spread": None,
+                "intraday_status": "等待实时行情计算",
+            },
+            "hk_style": {
+                "bias": None,
+                "bias_code": None,
+                "benchmark": "恒生科技 vs 恒生指数",
+                "hsi_pct": None,
+                "hstech_pct": None,
+                "intraday_spread": None,
+                "intraday_status": "等待实时行情计算",
             },
             "southbound_ah": {
-                "southbound_status": "净流入维持稳健",
-                "ah_premium_desc": "AH股溢价处于中高位区间，港股多维ERP显现中长期配置性价比"
+                "ah_premium_index": None,
+                "ah_premium_change": None,
+                "ah_premium_desc": None,
             },
-            "source": "南方基金「指数观澜」量化框架与本地模型对齐"
+            "source": "本地实时行情指数比价计算",
+            "last_sync_time": None,
         }
 
     def save_cache(self):
@@ -76,54 +72,85 @@ class MacroCompassEngine:
             with open(CACHE_FILE, "w", encoding="utf-8") as f:
                 json.dump(self.cached_state, f, ensure_ascii=False, indent=2)
         except Exception as e:
-            logger.error(f"保存宏观罗盘缓存失败: {e}")
+            logger.error(f"保存风格透视缓存失败: {e}")
 
     def update_from_quotes(self, quotes: Dict[str, Any]):
         """
-        利用盘中实时行情微调风格相对强弱动量（日内动量微调，闭环联动国证2000、中证红利与AH溢价指数）
+        基于盘中实时行情客观计算 A股大小盘、价值成长及港股恒科/恒指强弱分化。
         """
-        # 1. 大小盘相对强弱：优先取国证2000 (399303.SZ)，次选中证1000 (000852.SH) vs 沪深300 (000300.SH)
+        # 1. A股大小盘相对强弱：国证2000 (399303.SZ) / 中证1000 (000852.SH) vs 沪深300 (000300.SH)
         csi300 = quotes.get("000300.SH") or quotes.get("000300")
         csi_small = (
             quotes.get("399303.SZ") or quotes.get("399303") or
-            quotes.get("000852.SH") or quotes.get("000852") or
-            quotes.get("159531.SZ") or quotes.get("563300.SH")
+            quotes.get("000852.SH") or quotes.get("000852")
         )
         if csi300 and csi_small:
             c300_pct = float(csi300.get("pct_change", csi300.get("change_pct", 0.0)))
             small_pct = float(csi_small.get("pct_change", csi_small.get("change_pct", 0.0)))
             small_name = csi_small.get("name", "小盘")
-            diff_mc = small_pct - c300_pct
-            self.cached_state["market_cap_style"]["intraday_spread"] = round(diff_mc, 2)
-            self.cached_state["market_cap_style"]["intraday_status"] = (
-                f"盘中{small_name}强于大盘 +{diff_mc:.2f}%" if diff_mc > 0 else f"盘中大盘强于{small_name} +{abs(diff_mc):.2f}%"
-            )
-            if diff_mc >= 0.5:
+            diff_mc = round(small_pct - c300_pct, 2)
+            self.cached_state["market_cap_style"]["intraday_spread"] = diff_mc
+            self.cached_state["market_cap_style"]["bias_score"] = round(max(-1.0, min(1.0, diff_mc / 2.0)), 2)
+            if diff_mc >= 0.3:
                 self.cached_state["market_cap_style"]["bias"] = "小盘"
                 self.cached_state["market_cap_style"]["bias_code"] = "small"
-            elif diff_mc <= -0.5:
+                self.cached_state["market_cap_style"]["intraday_status"] = f"{small_name}强于沪深300 {diff_mc:+.2f}%"
+            elif diff_mc <= -0.3:
                 self.cached_state["market_cap_style"]["bias"] = "大盘"
                 self.cached_state["market_cap_style"]["bias_code"] = "large"
+                self.cached_state["market_cap_style"]["intraday_status"] = f"沪深300强于{small_name} +{abs(diff_mc):.2f}%"
+            else:
+                self.cached_state["market_cap_style"]["bias"] = "均衡"
+                self.cached_state["market_cap_style"]["bias_code"] = "equal"
+                self.cached_state["market_cap_style"]["intraday_status"] = f"大小盘均衡 ({diff_mc:+.2f}%)"
 
-        # 2. 价值 vs 成长风格：中证红利 (000922.SH) vs 创业板指 (399006.SZ) / 科创50 (000688.SH)
-        dividend = quotes.get("000922.SH") or quotes.get("512010.SH")
+        # 2. A股价值 vs 成长：中证红利 (000922.SH) vs 创业板指 (399006.SZ) / 科创50 (000688.SH)
+        dividend = quotes.get("000922.SH")
         growth = quotes.get("399006.SZ") or quotes.get("000688.SH")
         if dividend and growth:
             div_pct = float(dividend.get("pct_change", dividend.get("change_pct", 0.0)))
             gro_pct = float(growth.get("pct_change", growth.get("change_pct", 0.0)))
-            diff_style = gro_pct - div_pct  # 正值代表成长占优，负值代表红利价值占优
-            self.cached_state["growth_value_style"]["intraday_spread"] = round(diff_style, 2)
-            self.cached_state["growth_value_style"]["intraday_status"] = (
-                f"盘中成长强于价值 +{diff_style:.2f}%" if diff_style > 0 else f"盘中红利价值强于成长 +{abs(diff_style):.2f}%"
-            )
-            if diff_style >= 0.5:
+            gro_name = growth.get("name", "成长")
+            diff_style = round(gro_pct - div_pct, 2)
+            self.cached_state["growth_value_style"]["intraday_spread"] = diff_style
+            self.cached_state["growth_value_style"]["bias_score"] = round(max(-1.0, min(1.0, diff_style / 2.0)), 2)
+            if diff_style >= 0.3:
                 self.cached_state["growth_value_style"]["bias"] = "成长"
                 self.cached_state["growth_value_style"]["bias_code"] = "growth"
-            elif diff_style <= -0.5:
+                self.cached_state["growth_value_style"]["intraday_status"] = f"{gro_name}强于红利 {diff_style:+.2f}%"
+            elif diff_style <= -0.3:
                 self.cached_state["growth_value_style"]["bias"] = "价值"
                 self.cached_state["growth_value_style"]["bias_code"] = "value"
+                self.cached_state["growth_value_style"]["intraday_status"] = f"红利价值强于{gro_name} +{abs(diff_style):.2f}%"
+            else:
+                self.cached_state["growth_value_style"]["bias"] = "均衡"
+                self.cached_state["growth_value_style"]["bias_code"] = "balanced"
+                self.cached_state["growth_value_style"]["intraday_status"] = f"成长与价值均衡 ({diff_style:+.2f}%)"
 
-        # 3. 恒生AH溢价指数追踪：HSAHP.HK
+        # 3. 港股结构风向：恒生科技指数 (HSTECH.HK) vs 恒生指数 (HSI.HK)
+        hsi = quotes.get("HSI.HK")
+        hstech = quotes.get("HSTECH.HK") or quotes.get("513180.SH")
+        if hsi and hstech:
+            hsi_pct = float(hsi.get("pct_change", hsi.get("change_pct", 0.0)))
+            tech_pct = float(hstech.get("pct_change", hstech.get("change_pct", 0.0)))
+            diff_hk = round(tech_pct - hsi_pct, 2)
+            self.cached_state["hk_style"]["hsi_pct"] = round(hsi_pct, 2)
+            self.cached_state["hk_style"]["hstech_pct"] = round(tech_pct, 2)
+            self.cached_state["hk_style"]["intraday_spread"] = diff_hk
+            if diff_hk >= 0.3:
+                self.cached_state["hk_style"]["bias"] = "恒科领涨"
+                self.cached_state["hk_style"]["bias_code"] = "tech"
+                self.cached_state["hk_style"]["intraday_status"] = f"恒科 {tech_pct:+.2f}% 强于恒指 {hsi_pct:+.2f}%"
+            elif diff_hk <= -0.3:
+                self.cached_state["hk_style"]["bias"] = "恒指偏强"
+                self.cached_state["hk_style"]["bias_code"] = "hsi"
+                self.cached_state["hk_style"]["intraday_status"] = f"恒指 {hsi_pct:+.2f}% 强于恒科 {tech_pct:+.2f}%"
+            else:
+                self.cached_state["hk_style"]["bias"] = "港股同步"
+                self.cached_state["hk_style"]["bias_code"] = "sync"
+                self.cached_state["hk_style"]["intraday_status"] = f"恒指 {hsi_pct:+.2f}% / 恒科 {tech_pct:+.2f}%"
+
+        # 4. 恒生AH溢价指数（仅当实际获取到有效价格时更新，不编造默认文案）
         ah_index = quotes.get("HSAHP.HK")
         if ah_index:
             ah_price = float(ah_index.get("price", 0.0))
@@ -132,38 +159,37 @@ class MacroCompassEngine:
                 self.cached_state["southbound_ah"]["ah_premium_index"] = ah_price
                 self.cached_state["southbound_ah"]["ah_premium_change"] = ah_pct
                 self.cached_state["southbound_ah"]["ah_premium_desc"] = (
-                    f"AH股溢价指数点位 {ah_price:.2f} ({'+' if ah_pct>=0 else ''}{ah_pct:.2f}%)，"
-                    f"{'溢价走阔H股性价比凸显' if ah_pct > 0 else '溢价收窄AH价差平抑'}"
+                    f"AH股溢价指数 {ah_price:.2f} ({ah_pct:+.2f}%)"
                 )
 
-        self.cached_state["last_sync_time"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        now_str = time.strftime("%Y-%m-%d %H:%M:%S")
+        self.cached_state["update_time"] = now_str
+        self.cached_state["last_sync_time"] = now_str
 
     def get_summary_pill_text(self) -> str:
-        """
-        生成给顶部胶囊 Badge 展示的单行风格摘要（仅展示真实实时盘中计算结果，
-        避免与下方「A股短线情绪温度」名称冲突或用静态 P 值误导）。
-        """
+        """生成顶部胶囊单行风格摘要（仅展示真实计算结果）。"""
         mc = self.cached_state.get("market_cap_style", {})
         gv = self.cached_state.get("growth_value_style", {})
-        ah = self.cached_state.get("southbound_ah", {})
+        hk = self.cached_state.get("hk_style", {})
 
-        mc_bias = mc.get("bias", "小盘")
-        gv_bias = gv.get("bias", "价值")
+        mc_bias = mc.get("bias") or "--"
+        gv_bias = gv.get("bias") or "--"
         spread = mc.get("intraday_spread")
-        ah_idx = ah.get("ah_premium_index")
+        hk_bias = hk.get("bias")
 
-        parts = [f"风格:{mc_bias}+{gv_bias}"]
+        parts = [f"A股:{mc_bias}/{gv_bias}"]
         if spread is not None:
             parts.append(f"小-大:{spread:+.2f}%")
-        elif ah_idx:
-            parts.append(f"AH:{ah_idx:.1f}")
+        if hk_bias:
+            parts.append(f"港股:{hk_bias}")
         return " | ".join(parts)
 
     def get_full_status(self) -> Dict[str, Any]:
         return {
             "pill_text": self.get_summary_pill_text(),
-            **self.cached_state
+            **self.cached_state,
         }
+
 
 # 全局单例
 macro_compass = MacroCompassEngine()

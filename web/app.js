@@ -73,7 +73,11 @@ const el = {
   tipAdvice: document.getElementById('tip-advice'),
   tipMarketCap: document.getElementById('tip-market-cap'),
   tipGrowthValue: document.getElementById('tip-growth-value'),
+  tipHkStyle: document.getElementById('tip-hk-style'),
   tipIntradayStatus: document.getElementById('tip-intraday-status'),
+  ahCoreIndicesList: document.getElementById('ah-core-indices-list'),
+  wsPulseDot: document.getElementById('ws-pulse-dot'),
+  industryStaleBanner: document.getElementById('industry-stale-banner'),
   metricTotal: document.getElementById('metric-total'),
   metricUp: document.getElementById('metric-up'),
   metricDown: document.getElementById('metric-down'),
@@ -374,7 +378,8 @@ function bindEvents() {
   if (el.btnClearAlerts) {
     el.btnClearAlerts.addEventListener('click', async () => {
       try {
-        await fetch('/api/alerts/clear', { method: 'POST' });
+        const resp = await fetch('/api/alerts/clear', { method: 'POST' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         state.alerts = [];
         renderAlerts();
         el.metricAlerts.textContent = '0';
@@ -390,11 +395,15 @@ function bindEvents() {
   if (el.btnRefresh) {
     el.btnRefresh.addEventListener('click', async () => {
       if (el.refreshIcon) el.refreshIcon.classList.add('rotating');
-      await refreshData(true);
+      const ok = await refreshData(true);
       setTimeout(() => {
         if (el.refreshIcon) el.refreshIcon.classList.remove('rotating');
       }, 600);
-      showToast('行情与情报数据已刷新', 'success');
+      if (ok) {
+        showToast('行情与情报数据已刷新', 'success');
+      } else {
+        showToast('刷新失败：后端服务暂不可达', 'error');
+      }
     });
   }
 
@@ -721,7 +730,7 @@ function showToast(message, type = 'info') {
   const toast = document.createElement('div');
   toast.className = 'toast';
   const icon = type === 'success' ? '✅' : (type === 'error' ? '❌' : 'ℹ️');
-  toast.innerHTML = `<span>${icon}</span><span>${message}</span>`;
+  toast.innerHTML = `<span>${icon}</span><span>${escapeHtml(message)}</span>`;
   el.toastContainer.appendChild(toast);
   setTimeout(() => {
     toast.style.opacity = '0';
@@ -740,8 +749,11 @@ function renderDrawerRealtimeSpecs(stock) {
   el.drawerBadge.textContent = badge.text;
 
   const unit = stock.asset_type === 'index' ? '点' : (stock.market === 'HK' ? 'HK$' : '¥');
-  const pct = stock.pct_change || 0;
-  const color = pct > 0 ? 'var(--c-up)' : (pct < 0 ? 'var(--c-down)' : 'var(--text-main)');
+  const hasPct = typeof stock.pct_change === 'number' && !Number.isNaN(stock.pct_change);
+  const pct = hasPct ? stock.pct_change : 0;
+  const color = hasPct ? (pct > 0 ? 'var(--c-up)' : (pct < 0 ? 'var(--c-down)' : 'var(--text-main)')) : 'var(--text-muted)';
+  const hasHigh = typeof stock.high === 'number' && stock.high > 0;
+  const hasLow = typeof stock.low === 'number' && stock.low > 0;
 
   el.drawerSpecs.innerHTML = `
     <div class="spec-item">
@@ -750,15 +762,15 @@ function renderDrawerRealtimeSpecs(stock) {
     </div>
     <div class="spec-item">
       <span class="spec-label">当日涨跌幅</span>
-      <span class="spec-val" style="color:${color};">${pct > 0 ? '+' : ''}${pct.toFixed(2)}%</span>
+      <span class="spec-val" style="color:${color};">${hasPct ? `${pct > 0 ? '+' : ''}${pct.toFixed(2)}%` : '--'}</span>
     </div>
     <div class="spec-item">
       <span class="spec-label">今日最高</span>
-      <span class="spec-val">${escapeHtml(unit)} ${(stock.high || stock.price || 0).toFixed(2)}</span>
+      <span class="spec-val">${hasHigh ? `${escapeHtml(unit)} ${stock.high.toFixed(2)}` : '--'}</span>
     </div>
     <div class="spec-item">
       <span class="spec-label">今日最低</span>
-      <span class="spec-val">${escapeHtml(unit)} ${(stock.low || stock.price || 0).toFixed(2)}</span>
+      <span class="spec-val">${hasLow ? `${escapeHtml(unit)} ${stock.low.toFixed(2)}` : '--'}</span>
     </div>
     <div class="spec-item">
       <span class="spec-label">预警阈值比例</span>
@@ -948,16 +960,17 @@ async function loadStockHistoryAndChart(code) {
 function renderCyqChipDistribution(cyq, latestPrice) {
   if (!cyq) return;
   const statusEl = document.getElementById('cyq-chip-status');
-  if (statusEl) statusEl.textContent = '计算完成 (120日)';
+  const isInsufficient = cyq.status === 'insufficient_data' || cyq.profit_ratio === null || cyq.profit_ratio === undefined;
+  if (statusEl) statusEl.textContent = isInsufficient ? '历史K线不足' : '计算完成 (120日)';
   
-  const pRatio = cyq.profit_ratio !== undefined ? cyq.profit_ratio : 50;
-  if (el.cyqProfitRatio) el.cyqProfitRatio.textContent = `${pRatio}%`;
-  if (el.cyqAvgCost) el.cyqAvgCost.textContent = cyq.avg_cost ? `¥${cyq.avg_cost.toFixed(2)}` : '¥--';
-  if (el.cyqConc90) el.cyqConc90.textContent = cyq.concentration_90 ? `${cyq.concentration_90.toFixed(2)}%` : '--%';
-  if (el.cyqConc70) el.cyqConc70.textContent = cyq.concentration_70 ? `${cyq.concentration_70.toFixed(2)}%` : '--%';
+  const pRatio = isInsufficient ? null : cyq.profit_ratio;
+  if (el.cyqProfitRatio) el.cyqProfitRatio.textContent = pRatio !== null ? `${pRatio}%` : '--%';
+  if (el.cyqAvgCost) el.cyqAvgCost.textContent = (typeof cyq.avg_cost === 'number' && cyq.avg_cost > 0) ? `¥${cyq.avg_cost.toFixed(2)}` : '¥--';
+  if (el.cyqConc90) el.cyqConc90.textContent = (typeof cyq.concentration_90 === 'number') ? `${cyq.concentration_90.toFixed(2)}%` : '--%';
+  if (el.cyqConc70) el.cyqConc70.textContent = (typeof cyq.concentration_70 === 'number') ? `${cyq.concentration_70.toFixed(2)}%` : '--%';
 
-  if (el.cyqProfitBarFill) el.cyqProfitBarFill.style.width = `${pRatio}%`;
-  if (el.cyqProfitMidText) el.cyqProfitMidText.textContent = `当前获利盘: ${pRatio}%`;
+  if (el.cyqProfitBarFill) el.cyqProfitBarFill.style.width = pRatio !== null ? `${pRatio}%` : '0%';
+  if (el.cyqProfitMidText) el.cyqProfitMidText.textContent = pRatio !== null ? `当前获利盘: ${pRatio}%` : '当前获利盘: --';
 
   const canvas = el.cyqCanvas;
   if (!canvas) return;
@@ -1175,16 +1188,22 @@ function renderKLineChart() {
 
   // 1. 确定时间截断点
   let cutoffDate = '1970-01-01';
+  const fmtLocalDate = (dt) => {
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const day = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
   const now = new Date();
   if (range === '1y') {
     const d = new Date(now); d.setFullYear(d.getFullYear() - 1);
-    cutoffDate = d.toISOString().split('T')[0];
+    cutoffDate = fmtLocalDate(d);
   } else if (range === '3y') {
     const d = new Date(now); d.setFullYear(d.getFullYear() - 3);
-    cutoffDate = d.toISOString().split('T')[0];
+    cutoffDate = fmtLocalDate(d);
   } else if (range === '5y') {
     const d = new Date(now); d.setFullYear(d.getFullYear() - 5);
-    cutoffDate = d.toISOString().split('T')[0];
+    cutoffDate = fmtLocalDate(d);
   } else if (range === '10y') {
     const d = new Date(now); d.setFullYear(d.getFullYear() - 10);
     cutoffDate = d.toISOString().split('T')[0];
@@ -1294,16 +1313,22 @@ function renderStockHistoryChart() {
 
   // 1. 确定时间截断点
   let cutoffDate = '1970-01-01';
+  const fmtLocalDate = (dt) => {
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const day = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
   const now = new Date();
   if (range === '1y') {
     const d = new Date(now); d.setFullYear(d.getFullYear() - 1);
-    cutoffDate = d.toISOString().split('T')[0];
+    cutoffDate = fmtLocalDate(d);
   } else if (range === '3y') {
     const d = new Date(now); d.setFullYear(d.getFullYear() - 3);
-    cutoffDate = d.toISOString().split('T')[0];
+    cutoffDate = fmtLocalDate(d);
   } else if (range === '5y') {
     const d = new Date(now); d.setFullYear(d.getFullYear() - 5);
-    cutoffDate = d.toISOString().split('T')[0];
+    cutoffDate = fmtLocalDate(d);
   } else if (range === '10y') {
     const d = new Date(now); d.setFullYear(d.getFullYear() - 10);
     cutoffDate = d.toISOString().split('T')[0];
@@ -1868,16 +1893,24 @@ async function refreshData(manual = false) {
 
     // 2. 降级容错：若 overview 未成功，回退至独立并发请求
     if (!qData) {
-      const [qResp, aResp, annResp, nResp] = await Promise.all([
+      const [qResp, aResp, annResp, nResp, sResp] = await Promise.all([
         fetch('/api/quotes'),
         fetch('/api/alerts'),
         fetch('/api/announcements'),
-        fetch('/api/news')
+        fetch('/api/news'),
+        fetch('/api/sentiment/summary').catch(() => null)
       ]);
+      if (!qResp.ok) throw new Error(`Quotes HTTP ${qResp.status}`);
       qData = await qResp.json();
-      aData = await aResp.json();
-      annData = await annResp.json();
-      nData = await nResp.json();
+      aData = aResp.ok ? await aResp.json() : null;
+      annData = annResp.ok ? await annResp.json() : null;
+      nData = nResp.ok ? await nResp.json() : null;
+      if (sResp && sResp.ok) {
+        const sJson = await sResp.json();
+        renderSentimentRadar(sJson);
+      } else {
+        renderSentimentRadar({ status: 'error', sentiment_phase: '接口不可用', sentiment_desc: '未能获取短线情绪数据' });
+      }
     }
 
     if (qData && qData.status === 'success') {
@@ -1936,6 +1969,7 @@ async function refreshData(manual = false) {
     }
 
     // 智能局部更新（若无结构变化则执行微补丁更新）
+    renderCoreIndicesBar();
     smartUpdateMatrix();
 
     // 若详情抽屉打开，仅局部刷新实时指标卡，避免重绘图表打断用户缩放视野
@@ -1945,9 +1979,41 @@ async function refreshData(manual = false) {
         renderDrawerRealtimeSpecs(activeStock);
       }
     }
+    return true;
   } catch (err) {
     console.warn('数据拉取异常:', err);
+    return false;
   }
+}
+
+function renderCoreIndicesBar() {
+  if (!el.ahCoreIndicesList || !state.quotes || !state.quotes.length) return;
+  const targets = [
+    { code: '000001.SH', label: 'A', name: '上证指数' },
+    { code: '399001.SZ', label: 'A', name: '深证成指' },
+    { code: '399006.SZ', label: 'A', name: '创业板指' },
+    { code: '000688.SH', label: 'A', name: '科创50' },
+    { code: 'HSI.HK', label: 'HK', name: '恒生指数' },
+    { code: 'HSTECH.HK', label: 'HK', name: '恒生科技' },
+  ];
+  const byCode = new Map(state.quotes.map(q => [q.code, q]));
+  el.ahCoreIndicesList.innerHTML = targets.map(t => {
+    const q = byCode.get(t.code);
+    const hasPrice = q && typeof q.price === 'number' && q.price > 0;
+    const hasPct = q && typeof q.pct_change === 'number' && !Number.isNaN(q.pct_change);
+    const pct = hasPct ? q.pct_change : 0;
+    const cls = hasPct ? (pct > 0 ? 'is-up' : (pct < 0 ? 'is-down' : '')) : '';
+    const priceTxt = hasPrice ? q.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '--';
+    const pctTxt = hasPct ? `${pct > 0 ? '+' : ''}${pct.toFixed(2)}%` : '--';
+    const timeTip = q && q.update_time ? `行情时间: ${q.update_datetime || q.update_time}` : '暂无行情';
+    return `
+      <div class="ah-idx-chip ${cls}" onclick="openDrawer('${escapeJsArg(t.code)}')" title="${escapeHtml(timeTip)}">
+        <span class="ah-idx-mkt">${t.label}</span>
+        <span class="ah-idx-name">${escapeHtml(t.name)}</span>
+        <span class="ah-idx-price">${priceTxt}</span>
+        <span class="ah-idx-pct">${pctTxt}</span>
+      </div>`;
+  }).join('');
 }
 
 function renderMacroCompass(data) {
@@ -1955,35 +2021,35 @@ function renderMacroCompass(data) {
   if (data.pill_text && el.compassSummaryText) {
     el.compassSummaryText.textContent = data.pill_text;
   }
-  const sent = data.sentiment || {};
   const mc = data.market_cap_style || {};
   const gv = data.growth_value_style || {};
-  
-  if (el.tipSentiment) {
-    el.tipSentiment.textContent = `${sent.zone || '低温区'} (P值 ${sent.p_value || 16.6})`;
-  }
-  if (el.tipAdvice) {
-    el.tipAdvice.textContent = sent.advice || '建议超配以A500为代表的权益资产';
-  }
+  const hk = data.hk_style || {};
+
   if (el.tipMarketCap) {
-    el.tipMarketCap.textContent = `${mc.bias || '偏向小盘'} (${mc.benchmark || '中证2000/1000占优'})`;
+    el.tipMarketCap.textContent = mc.intraday_status || `${mc.bias || '--'} (${mc.benchmark || ''})`;
   }
   if (el.tipGrowthValue) {
-    el.tipGrowthValue.textContent = `${gv.bias || '偏向价值'} (${gv.benchmark || '红利高股息防御'})`;
+    el.tipGrowthValue.textContent = gv.intraday_status || `${gv.bias || '--'} (${gv.benchmark || ''})`;
+  }
+  if (el.tipHkStyle) {
+    el.tipHkStyle.textContent = hk.intraday_status || `${hk.bias || '--'} (${hk.benchmark || ''})`;
   }
   if (el.tipIntradayStatus) {
-    el.tipIntradayStatus.textContent = mc.intraday_status || '风格相对动量稳定';
+    el.tipIntradayStatus.textContent = data.last_sync_time ? `最近同步: ${data.last_sync_time}` : '等待实时行情计算...';
   }
 }
 
 // ==========================================
-// A股交易时段徽章 (交易时间 / 非交易时间标注)
+// A/H 交易时段徽章 (交易时间 / 非交易时间标注)
 // ==========================================
 const SESSION_BADGE_CLASS = {
   morning: 'session-trading',
   afternoon: 'session-trading',
   pre_open: 'session-break',
   lunch: 'session-break',
+  pos_auction: 'session-break',
+  pos_blocking: 'session-break',
+  closing_auction: 'session-break',
   closed: 'session-closed',
   weekend: 'session-closed',
   holiday: 'session-closed',
@@ -1991,14 +2057,23 @@ const SESSION_BADGE_CLASS = {
 
 function updateMarketSession(ms) {
   if (!ms || !el.marketSessionBadge) return;
-  const cls = SESSION_BADGE_CLASS[ms.session] || 'session-closed';
+  const cnSess = ms.cn?.session;
+  const hkSess = ms.hk?.session;
+  let cls = 'session-closed';
+  if (ms.is_trading) {
+    cls = 'session-trading';
+  } else if (cnSess === 'lunch' || hkSess === 'lunch' || cnSess === 'pre_open' || hkSess === 'pos_auction' || hkSess === 'pos_blocking') {
+    cls = 'session-break';
+  } else {
+    cls = SESSION_BADGE_CLASS[cnSess] || SESSION_BADGE_CLASS[hkSess] || 'session-closed';
+  }
   el.marketSessionBadge.classList.remove('session-trading', 'session-break', 'session-closed');
   el.marketSessionBadge.classList.add(cls);
   if (el.sessionStatusText) {
     el.sessionStatusText.textContent = `${ms.status_icon || ''} ${ms.status_label || ''}`.trim();
   }
   const tips = [ms.session_label, ms.note].filter(Boolean).join(' · ');
-  el.marketSessionBadge.title = tips ? `当前交易时段 (A股)：${tips}` : '当前交易时段 (A股)';
+  el.marketSessionBadge.title = tips ? `A/H 交易时段：${tips}` : 'A/H 交易时段';
   // 服务器时间权威校正（服务器与本机同处北京时间环境，秒级对齐即可）
   if (ms.server_time) {
     const parsed = Date.parse(ms.server_time.replace(' ', 'T'));
@@ -2061,7 +2136,22 @@ function applyPendingTickUpdate() {
       if (el.badgeAlerts) el.badgeAlerts.textContent = msg.alerts.length;
       renderAlerts();
     }
+    renderCoreIndicesBar();
     smartUpdateMatrix();
+  }
+}
+
+function setWsIndicator(mode) {
+  if (!el.wsPulseDot) return;
+  el.wsPulseDot.classList.remove('is-polling', 'is-disconnected');
+  if (mode === 'polling') {
+    el.wsPulseDot.classList.add('is-polling');
+    el.wsPulseDot.title = 'WebSocket 已断开，当前降级为 HTTP 3秒轮询';
+  } else if (mode === 'disconnected') {
+    el.wsPulseDot.classList.add('is-disconnected');
+    el.wsPulseDot.title = '连接断开';
+  } else {
+    el.wsPulseDot.title = 'WebSocket 实时推流连接正常';
   }
 }
 
@@ -2079,6 +2169,7 @@ function setupWebSocket() {
 
     ws.onopen = () => {
       wsReconnectDelay = 1000; // 重置退避延迟
+      setWsIndicator('live');
       setPollingRate(30000); // WS 活跃中，降频 HTTP 轮询至 30 秒兜底，消除高频网络风暴
       if (wsHeartbeatTimer) clearInterval(wsHeartbeatTimer);
       wsHeartbeatTimer = setInterval(() => {
@@ -2106,6 +2197,7 @@ function setupWebSocket() {
     };
 
     ws.onclose = () => {
+      setWsIndicator('polling');
       setPollingRate(3000); // WS 断开，恢复 3 秒高频 HTTP 轮询保障可用性
       if (wsHeartbeatTimer) {
         clearInterval(wsHeartbeatTimer);
@@ -2210,7 +2302,8 @@ function getFilteredAndSortedQuotes() {
 // Formatting Helpers
 // ==========================================
 function formatPrice(item) {
-  const p = item.price || 0;
+  if (item.price === null || item.price === undefined || item.price <= 0) return '--';
+  const p = item.price;
   if (item.asset_type === 'index') {
     return p.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
@@ -2412,11 +2505,11 @@ function renderThemeInsight() {
       <div class="heat-rank-card is-clickable" data-board-code="${escAttr(it.code)}" data-board-name="${escAttr(it.name)}" title="点击展开头部代表公司 · 简单介绍 · 近7日走势线">
         <div class="heat-rank-head">
           <span class="heat-rank-no">#${it.rank}</span>
-          <span class="heat-rank-name">${it.name}</span>
-          <span class="heat-rank-code">${it.code}</span>
+          <span class="heat-rank-name">${escapeHtml(it.name)}</span>
+          <span class="heat-rank-code">${escapeHtml(it.code)}</span>
         </div>
         <div class="heat-rank-metrics">
-          <span class="heat-rank-heat" title="来源: ${d.heat_field || '板块热度'} (问财原生字段, 窗口 ${win.label})">🔥 板块热度 ${heatText}</span>
+          <span class="heat-rank-heat" title="来源: ${escapeHtml(d.heat_field || '板块热度')} (问财原生字段, 窗口 ${escapeHtml(win.label)})">🔥 板块热度 ${heatText}</span>
           <span class="heat-rank-pct ${pctClass}" title="问财返回字段: 涨跌幅 (当日)">${hasPct ? `${pctSign}${pct.toFixed(2)}%` : '--'}</span>
           <span class="heat-rank-close" title="问财返回字段: 收盘价 (指数点位)">${closeText}</span>
         </div>
@@ -2428,11 +2521,11 @@ function renderThemeInsight() {
 
   grid.innerHTML = `
     <div class="heat-window-bar">
-      📊 数据计算区间: <strong>${win.label || '--'}</strong>
-      <span class="heat-window-days">(${(win.trading_days || []).length} 个交易日: ${(win.trading_days || []).join(' / ')})</span>
-      · 生成于 ${d.generated_at || '--'}
-      · 全宇宙 ${d.total_universe || '--'} 只按热度降序取前 ${items.length}
-      <span class="heat-window-src" title="trace_id: ${d.trace_id || '--'} · query: ${d.query || '--'}">来源: ${d.source || '同花顺问财开放平台'}</span>
+      📊 数据计算区间: <strong>${escapeHtml(win.label || '--')}</strong>
+      <span class="heat-window-days">(${(win.trading_days || []).length} 个交易日: ${escapeHtml((win.trading_days || []).join(' / '))})</span>
+      · 生成于 ${escapeHtml(d.generated_at || '--')}
+      · 全宇宙 ${escapeHtml(d.total_universe || '--')} 只按热度降序取前 ${items.length}
+      <span class="heat-window-src" title="trace_id: ${escapeHtml(d.trace_id || '--')} · query: ${escapeHtml(d.query || '--')}">来源: ${escapeHtml(d.source || '同花顺问财开放平台')}</span>
     </div>
     <div class="heat-rank-list">${cards}</div>`;
 }
@@ -2442,13 +2535,11 @@ function renderThemeInsight() {
 // (1~3家头部公司 · 问财纳入概念原因简介 · 近7日走势线)
 // ==========================================
 function escAttr(s) {
-  return String(s == null ? '' : s)
-    .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  return escapeHtml(s);
 }
 
 function escHtml(s) {
-  return String(s == null ? '' : s)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return escapeHtml(s);
 }
 
 function formatMarketCap(v) {
@@ -2760,12 +2851,13 @@ window.locateStockCode = function(code) {
 // Render Single Stock Card
 // ==========================================
 function renderSingleCard(stock) {
-  const pct = stock.pct_change || 0;
-  const isUp = pct > 0;
-  const isDown = pct < 0;
+  const hasPct = typeof stock.pct_change === 'number' && !Number.isNaN(stock.pct_change);
+  const pct = hasPct ? stock.pct_change : 0;
+  const isUp = hasPct && pct > 0;
+  const isDown = hasPct && pct < 0;
   const pillClass = isUp ? 'pill-up' : (isDown ? 'pill-down' : 'pill-flat');
   const sign = isUp ? '+' : '';
-  const isAlerted = Math.abs(pct) >= (stock.threshold || 3.0);
+  const isAlerted = hasPct && Math.abs(pct) >= (stock.threshold || 3.0);
   const badge = getBadgeInfo(stock);
   const groupClass = getGroupTagClass(stock);
   const currency = getCurrencyPrefix(stock);
@@ -2773,26 +2865,31 @@ function renderSingleCard(stock) {
   const typeCardClass = stock.asset_type === 'index' ? 'is-index' : (stock.asset_type === 'etf' ? 'is-etf' : '');
 
   // Calculate intraday range bar fill percentage
-  const curP = stock.price || 0;
-  const highP = stock.high || curP;
-  const lowP = stock.low || curP;
-  let rangePct = 50;
-  if (highP > lowP) {
+  const curP = (typeof stock.price === 'number' && stock.price > 0) ? stock.price : null;
+  const highP = (typeof stock.high === 'number' && stock.high > 0) ? stock.high : null;
+  const lowP = (typeof stock.low === 'number' && stock.low > 0) ? stock.low : null;
+  let rangePct = 0;
+  if (curP !== null && highP !== null && lowP !== null && highP > lowP) {
     rangePct = Math.min(100, Math.max(0, ((curP - lowP) / (highP - lowP)) * 100));
   }
 
+  const safeCode = escapeHtml(stock.code);
+  const jsCode = escapeJsArg(stock.code);
+  const safeName = escapeHtml(stock.name);
+  const safeGroup = escapeHtml(stock.group || '自选');
+
   return `
     <div class="stock-card ${typeCardClass} ${!stock.enabled ? 'is-disabled' : ''} ${isAlerted ? 'is-alerted' : ''}" 
-         data-code="${stock.code}" onclick="handleCardClick(event, '${stock.code}')">
+         data-code="${safeCode}" onclick="handleCardClick(event, '${jsCode}')">
       <div class="card-top">
         <div class="stock-ident">
           <div class="stock-title-row">
-            <span class="stock-name">${stock.name}</span>
+            <span class="stock-name">${safeName}</span>
             <span class="${badge.className}">${badge.text}</span>
           </div>
-          <span class="stock-code">${stock.code}</span>
+          <span class="stock-code">${safeCode}</span>
         </div>
-        <span class="${groupClass}" title="${stock.group}">${stock.group || '自选'}</span>
+        <span class="${groupClass}" title="${safeGroup}">${safeGroup}</span>
       </div>
 
       <div class="card-mid">
@@ -2801,17 +2898,17 @@ function renderSingleCard(stock) {
           <span class="main-price" style="color: ${isUp ? 'var(--c-up)' : (isDown ? 'var(--c-down)' : 'var(--text-main)')};">
             ${formattedPrice}
           </span>
-          ${stock.asset_type === 'index' ? `<span class="currency-sym">点</span>` : ''}
+          ${stock.asset_type === 'index' && formattedPrice !== '--' ? `<span class="currency-sym">点</span>` : ''}
         </div>
         <div class="change-pill ${pillClass}">
-          ${sign}${pct.toFixed(2)}%
+          ${hasPct ? `${sign}${pct.toFixed(2)}%` : '--'}
         </div>
       </div>
 
       <div class="day-range-wrapper">
         <div class="range-labels">
-          <span>低: ${formatPrice({ ...stock, price: lowP })}</span>
-          <span>高: ${formatPrice({ ...stock, price: highP })}</span>
+          <span>低: ${lowP !== null ? formatPrice({ ...stock, price: lowP }) : '--'}</span>
+          <span>高: ${highP !== null ? formatPrice({ ...stock, price: highP }) : '--'}</span>
         </div>
         <div class="range-bar-track">
           <div class="range-bar-fill" style="width: ${rangePct}%; background-color: ${isUp ? 'var(--c-up)' : (isDown ? 'var(--c-down)' : 'var(--accent-blue)')};"></div>
@@ -2820,12 +2917,12 @@ function renderSingleCard(stock) {
 
       <div class="card-bottom">
         <div class="threshold-tag">
-          <span class="action-chip" onclick="event.stopPropagation(); openThresholdModal('${stock.code}', ${stock.threshold})" title="修改预警阈值比例">
-            ⚙️ ±${stock.threshold}%
+          <span class="action-chip" onclick="event.stopPropagation(); openThresholdModal('${jsCode}', ${Number(stock.threshold || 3)})" title="修改预警阈值比例">
+            ⚙️ ±${Number(stock.threshold || 3)}%
           </span>
         </div>
         <div class="card-actions">
-          <button class="action-chip" onclick="event.stopPropagation(); toggleStockEnabled('${stock.code}', ${!stock.enabled})" title="${stock.enabled ? '暂停监控' : '开启监控'}">
+          <button class="action-chip" onclick="event.stopPropagation(); toggleStockEnabled('${jsCode}', ${!stock.enabled})" title="${stock.enabled ? '暂停监控' : '开启监控'}">
             ${stock.enabled ? '🟢 监控' : '⏸️ 暂停'}
           </button>
           <button class="action-chip" onclick="event.stopPropagation(); openDrawer('${stock.code}')" title="查看深度详情与信披">
@@ -3070,11 +3167,13 @@ function renderGrouped(items) {
     else if (isIndex) groupTypeClass = 'is-index-group';
     else if (isEtf) groupTypeClass = 'is-etf-group';
 
-    // Calculate group average change %
-    const totalPct = gItems.reduce((acc, cur) => acc + (cur.pct_change || 0), 0);
-    const avgPct = gItems.length ? (totalPct / gItems.length) : 0;
-    const isUp = avgPct > 0;
-    const isDown = avgPct < 0;
+    // Calculate group average change % (exclude suspended/invalid quotes)
+    const validItems = gItems.filter(cur => typeof cur.price === 'number' && cur.price > 0 && typeof cur.pct_change === 'number' && !Number.isNaN(cur.pct_change));
+    const totalPct = validItems.reduce((acc, cur) => acc + cur.pct_change, 0);
+    const hasAvg = validItems.length > 0;
+    const avgPct = hasAvg ? (totalPct / validItems.length) : 0;
+    const isUp = hasAvg && avgPct > 0;
+    const isDown = hasAvg && avgPct < 0;
     const avgClass = isUp ? 'is-up' : (isDown ? 'is-down' : 'is-flat');
     const avgSign = isUp ? '+' : '';
 
@@ -3082,16 +3181,18 @@ function renderGrouped(items) {
     const alertCount = gItems.filter(s => Math.abs(s.pct_change || 0) >= (s.threshold || 3.0)).length;
     const isFolded = state.foldedGroups && state.foldedGroups.has(gName);
     const safeGName = encodeURIComponent(gName);
+    const escGName = escapeHtml(gName);
+    const avgLabel = isIndex ? '指数均值' : '板块均幅';
 
     return `
-      <div class="group-swimlane ${groupTypeClass}" data-group="${gName}">
+      <div class="group-swimlane ${groupTypeClass}" data-group="${escGName}">
         <div class="group-swimlane-header" onclick="toggleGroupFold('${safeGName}')" style="cursor: pointer;" title="点击折叠/展开本组">
           <div class="group-header-left">
             <span class="group-icon">${icon}</span>
-            <span class="group-name-title">${gName}</span>
+            <span class="group-name-title">${escGName}</span>
             <span class="group-count-badge">${gItems.length} 只标的</span>
             <span class="group-avg-tag ${avgClass}">
-              板块均幅: ${avgSign}${avgPct.toFixed(2)}%
+              ${avgLabel}: ${hasAvg ? `${avgSign}${avgPct.toFixed(2)}%` : '--'}
             </span>
           </div>
           <div class="group-header-right">
@@ -3138,16 +3239,17 @@ function renderTable(items) {
   }
 
   tbody.innerHTML = items.map(stock => {
-    const pct = stock.pct_change || 0;
-    const isUp = pct > 0;
-    const isDown = pct < 0;
+    const hasPct = typeof stock.pct_change === 'number' && !Number.isNaN(stock.pct_change);
+    const pct = hasPct ? stock.pct_change : 0;
+    const isUp = hasPct && pct > 0;
+    const isDown = hasPct && pct < 0;
     const colorStyle = isUp ? 'color: var(--c-up);' : (isDown ? 'color: var(--c-down);' : 'color: var(--text-main);');
     const sign = isUp ? '+' : '';
     const badge = getBadgeInfo(stock);
     const currency = getCurrencyPrefix(stock);
     const formattedPrice = formatPrice(stock);
-    const formattedHigh = stock.high ? formatPrice({ ...stock, price: stock.high }) : formattedPrice;
-    const formattedLow = stock.low ? formatPrice({ ...stock, price: stock.low }) : formattedPrice;
+    const formattedHigh = (typeof stock.high === 'number' && stock.high > 0) ? formatPrice({ ...stock, price: stock.high }) : '--';
+    const formattedLow = (typeof stock.low === 'number' && stock.low > 0) ? formatPrice({ ...stock, price: stock.low }) : '--';
 
     return `
       <tr class="${!stock.enabled ? 'is-disabled' : ''}" data-code="${escapeHtml(stock.code)}" onclick="handleCardClick(event, '${escapeJsArg(stock.code)}')" style="cursor: pointer;">
@@ -3504,6 +3606,7 @@ async function loadIndustryData() {
   const feedList = document.getElementById('industry-feed-list');
   
   try {
+    let usedFallback = false;
     const fetchWithFallback = async (apiUrl, fallbackUrl) => {
       try {
         const resp = await fetch(apiUrl);
@@ -3513,8 +3616,9 @@ async function loadIndustryData() {
           if (Array.isArray(res)) return res;
         }
       } catch (e) {
-        console.warn(`接口 [${apiUrl}] 暂未响应，无缝启用本地静态快照:`, e);
+        console.warn(`接口 [${apiUrl}] 暂未响应，启用本地静态快照:`, e);
       }
+      usedFallback = true;
       // 回退到静态快照
       const fbResp = await fetch(fallbackUrl);
       if (fbResp.ok) {
@@ -3528,6 +3632,16 @@ async function loadIndustryData() {
       fetchWithFallback('/api/industry/daily', '/industry_daily.json'),
       fetchWithFallback('/api/industry/sources', '/industry_sources.json')
     ]);
+
+    if (el.industryStaleBanner) {
+      if (usedFallback) {
+        const snapDate = (dailyData && dailyData.date) || '历史离线快照';
+        el.industryStaleBanner.textContent = `⚠️ 实时情报接口未连接，当前展示本地静态历史快照 (${snapDate})，非今日实时资讯`;
+        el.industryStaleBanner.style.display = 'block';
+      } else {
+        el.industryStaleBanner.style.display = 'none';
+      }
+    }
 
     state.industry.news = newsData || [];
     state.industry.daily = dailyData || null;
@@ -3717,9 +3831,10 @@ function renderIndustryFeed() {
   }
 
   container.innerHTML = items.map(n => {
-    const isHot = n.is_hot || (n.total_score >= 8.5);
-    const scoreVal = (n.total_score || 7.0).toFixed(1);
-    const scoreClass = (n.total_score >= 8.5) ? 'score-high' : 'score-medium';
+    const hasScore = typeof n.total_score === 'number' && !Number.isNaN(n.total_score);
+    const isHot = n.is_hot || (hasScore && n.total_score >= 8.5);
+    const scoreVal = hasScore ? n.total_score.toFixed(1) : '--';
+    const scoreClass = (hasScore && n.total_score >= 8.5) ? 'score-high' : 'score-medium';
     const sourceIcon = n.source_type === 'wechat_official' ? '🟢' : 
                       (n.source_type === 'gov_official' ? '🏛️' : 
                       (n.source_type === 'association' ? '📑' : 
@@ -3760,13 +3875,13 @@ function renderIndustryFeed() {
           <span class="card-time">${n.time || ''}</span>
         </div>
 
-        <div class="card-title-text">${n.title}</div>
-        <div class="card-content-text">${n.content || ''}</div>
+        <div class="card-title-text">${escapeHtml(n.title)}</div>
+        <div class="card-content-text">${escapeHtml(n.content || '')}</div>
 
         ${n.impact_logic ? `
           <div class="card-impact-box">
             <span class="impact-label">💡 产业催化与逻辑:</span>
-            <span>${n.impact_logic}</span>
+            <span>${escapeHtml(n.impact_logic)}</span>
           </div>
         ` : ''}
 

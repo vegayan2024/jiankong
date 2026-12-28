@@ -24,10 +24,10 @@ def compute_cyq(klines: List[Dict[str, Any]], latest_price: Optional[float] = No
     if not klines or len(klines) < 5:
         return {
             "status": "insufficient_data",
-            "profit_ratio": 50.0,
-            "avg_cost": latest_price or 0.0,
-            "concentration_90": 15.0,
-            "concentration_70": 10.0,
+            "profit_ratio": None,
+            "avg_cost": latest_price,
+            "concentration_90": None,
+            "concentration_70": None,
             "cost_range_90": [0.0, 0.0],
             "cost_range_70": [0.0, 0.0],
             "bins": []

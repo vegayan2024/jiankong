@@ -39,6 +39,7 @@ TERMINAL_DIR = PARENT_DIR / "terminal"
 # 知名指数代码映射
 SPECIAL_INDICES = {
     "000001.SH": {"symbol": "000001", "market": "SH", "name": "上证指数", "tencent": "sh000001"},
+    "399001.SZ": {"symbol": "399001", "market": "SZ", "name": "深证成指", "tencent": "sz399001"},
     "000300.SH": {"symbol": "000300", "market": "SH", "name": "沪深300", "tencent": "sh000300"},
     "000905.SH": {"symbol": "000905", "market": "SH", "name": "中证500", "tencent": "sh000905"},
     "000852.SH": {"symbol": "000852", "market": "SH", "name": "中证1000", "tencent": "sh000852"},
