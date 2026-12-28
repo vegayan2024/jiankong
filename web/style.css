@@ -4,51 +4,51 @@
    ======================================================== */
 
 :root {
-  /* Surfaces & Backgrounds */
-  --bg-app: #f1f5f9;         /* Slate 100 - soft off-white canvas, glare-free */
+  /* Surfaces & Backgrounds - Koyfin/TradingView Professional Light */
+  --bg-app: #f4f5f7;         /* Soft cool gray canvas - zero glare */
   --bg-header: #ffffff;      /* Pure white top navigation */
   --bg-sidebar: #ffffff;     /* Pure white right intel panel */
   --bg-card: #ffffff;        /* Crisp white cards */
-  --bg-card-hover: #f8fafc;  /* Slate 50 subtle hover */
-  --bg-surface: #f1f5f9;     /* Slate 100 for secondary pills/badges */
+  --bg-card-hover: #f8f9fa;  /* Subtle neutral hover */
+  --bg-surface: #f4f5f7;     /* Neutral secondary pills/badges */
   --bg-input: #ffffff;       /* Pure white for inputs */
 
-  /* Borders & Dividers */
-  --border-subtle: #e2e8f0;  /* Slate 200 - clean crisp border */
-  --border-medium: #cbd5e1;  /* Slate 300 - structural rules */
-  --border-focus: #2563eb;   /* Royal Blue focus */
+  /* Borders & Dividers - Sharp 1px hairline rules */
+  --border-subtle: #dfe1e6;  /* Crisp structural hairline */
+  --border-medium: #c1c7d0;  /* Stronger structural rule */
+  --border-focus: #2962ff;   /* TradingView Blue focus */
 
-  /* Typography - Razor Sharp Slate Contrast */
-  --text-main: #0f172a;      /* Slate 900 - ultra deep slate, maximum readability */
-  --text-secondary: #334155; /* Slate 700 - rich secondary body */
-  --text-muted: #64748b;     /* Slate 500 - labels and sub-captions */
-  --text-dim: #94a3b8;       /* Slate 400 - tertiary metadata */
+  /* Typography - High-Contrast Financial Ink */
+  --text-main: #111318;      /* Near-black ink for razor-sharp numbers */
+  --text-secondary: #595d68; /* Mid-tone slate for labels */
+  --text-muted: #8c919d;     /* Muted metadata */
+  --text-dim: #9aa0a6;       /* Tertiary metadata */
 
-  /* Market convention: Red Up, Green Down (Chinese & HK Markets) */
-  --c-up: #dc2626;           /* Crimson Red 600 - authoritative financial red */
-  --c-up-bg: #fef2f2;        /* Red 50 */
-  --c-up-border: #fecaca;    /* Red 200 */
+  /* Market convention: Red Up, Green Down (Chinese Market) */
+  --c-up: #d93025;           /* Authoritative crisp red */
+  --c-up-bg: #fce8e6;        /* Pale red wash */
+  --c-up-border: #fad2cf;    /* Soft red hairline */
   
-  --c-down: #16a34a;         /* Forest Emerald Green 600 - crisp on white */
-  --c-down-bg: #f0fdf4;      /* Green 50 */
-  --c-down-border: #bbf7d0;  /* Green 200 */
+  --c-down: #00a854;         /* Financial emerald green */
+  --c-down-bg: #e6f4ea;      /* Pale green wash */
+  --c-down-border: #ceead6;  /* Soft green hairline */
 
-  --c-flat: #64748b;         /* Slate 500 */
-  --c-flat-bg: #f1f5f9;      /* Slate 100 */
+  --c-flat: #595d68;
+  --c-flat-bg: #f4f5f7;
 
-  /* Accents */
-  --accent-blue: #2563eb;    /* Royal Blue 600 */
-  --accent-purple: #7c3aed;  /* Violet 600 */
-  --accent-amber: #d97706;   /* Amber 600 */
-  --accent-cyan: #0284c7;    /* Sky 600 */
-  --accent-red: #dc2626;     /* Red 600 */
+  /* Brand & Semantic Accents (Strictly Restrained) */
+  --accent-blue: #2962ff;    /* Primary interactive accent */
+  --accent-purple: #595d68;  /* Restrained neutral slate */
+  --accent-amber: #d97706;   /* Reserved strictly for alerts/warnings */
+  --accent-cyan: #595d68;
+  --accent-red: #d93025;
 
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "微软雅黑", "Noto Sans SC", sans-serif;
   --font-mono: "Consolas", "Monaco", "Menlo", "JetBrains Mono", monospace;
 
-  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
-  --shadow-md: 0 4px 6px -1px rgba(15, 23, 42, 0.08), 0 2px 4px -2px rgba(15, 23, 42, 0.04);
-  --shadow-lg: 0 10px 15px -3px rgba(15, 23, 42, 0.1), 0 4px 6px -4px rgba(15, 23, 42, 0.05);
+  --shadow-sm: 0 1px 2px rgba(17, 19, 24, 0.04);
+  --shadow-md: 0 2px 6px rgba(17, 19, 24, 0.06);
+  --shadow-lg: 0 8px 20px rgba(17, 19, 24, 0.09);
 
   --radius-xs: 4px;
   --radius-sm: 6px;
@@ -68,6 +68,7 @@ body {
   font-family: var(--font-sans);
   font-size: 13px;
   line-height: 1.5;
+  font-variant-numeric: tabular-nums;
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
@@ -791,8 +792,8 @@ body {
 }
 
 .stock-card.is-alerted {
-  border-color: #f59e0b;
-  box-shadow: 0 0 0 1px #f59e0b, 0 4px 10px rgba(245, 158, 11, 0.12);
+  border-color: var(--border-medium);
+  border-left: 3px solid var(--accent-amber);
 }
 
 .stock-card.is-disabled {
@@ -847,34 +848,19 @@ body {
   border-radius: 4px;
 }
 
-.badge-index {
-  background: #f5f3ff;
-  color: #7c3aed;
-  border: 1px solid #ddd6fe;
-}
-
-.badge-etf {
-  background: #fffbeb;
-  color: #b45309;
-  border: 1px solid #fde68a;
+.badge-index,
+.badge-etf,
+.badge-a,
+.badge-stock {
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
 }
 
 .badge-hk {
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
-}
-
-.badge-a {
-  background: #f1f5f9;
-  color: #475569;
-  border: 1px solid #e2e8f0;
-}
-
-.badge-stock {
-  background: #f1f5f9;
-  color: #475569;
-  border: 1px solid #e2e8f0;
+  background: var(--bg-surface);
+  color: var(--accent-blue);
+  border: 1px solid var(--border-subtle);
 }
 
 .group-tag {
@@ -1939,19 +1925,11 @@ body {
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
 }
 
-.group-swimlane.is-theme-group {
-  border-left: 4px solid var(--accent-amber);
-  background: linear-gradient(180deg, #fffdfa 0%, #ffffff 100%);
-}
-
-.group-swimlane.is-index-group {
-  border-left: 4px solid var(--accent-purple);
-  background: linear-gradient(180deg, #fdfaff 0%, #ffffff 100%);
-}
-
+.group-swimlane.is-theme-group,
+.group-swimlane.is-index-group,
 .group-swimlane.is-etf-group {
-  border-left: 4px solid var(--accent-cyan);
-  background: linear-gradient(180deg, #f8fcfe 0%, #ffffff 100%);
+  border-left: 3px solid var(--border-medium);
+  background: #ffffff;
 }
 
 .group-swimlane-header {
@@ -2921,12 +2899,12 @@ body {
 
 .tab-badge-aihot {
   font-size: 9px;
-  font-weight: 800;
+  font-weight: 700;
   padding: 1px 5px;
-  background: linear-gradient(135deg, #2563eb, #7c3aed);
+  background: var(--accent-blue);
   color: #ffffff;
-  border-radius: 10px;
-  letter-spacing: 0.5px;
+  border-radius: 4px;
+  letter-spacing: 0.4px;
 }
 
 .view-panel {
@@ -2989,12 +2967,12 @@ body {
 
 .tab-badge-aihot {
   font-size: 9px;
-  font-weight: 800;
+  font-weight: 700;
   padding: 1px 5px;
-  background: linear-gradient(135deg, #2563eb, #7c3aed);
+  background: var(--accent-blue);
   color: #ffffff;
-  border-radius: 10px;
-  letter-spacing: 0.5px;
+  border-radius: 4px;
+  letter-spacing: 0.4px;
 }
 
 .view-panel {
@@ -3759,8 +3737,8 @@ body {
   background: var(--bg-card-hover);
 }
 
-.ah-idx-chip.is-up { border-color: var(--c-up-border); background: var(--c-up-bg); }
-.ah-idx-chip.is-down { border-color: var(--c-down-border); background: var(--c-down-bg); }
+.ah-idx-chip.is-up { border-color: var(--border-subtle); background: #ffffff; }
+.ah-idx-chip.is-down { border-color: var(--border-subtle); background: #ffffff; }
 
 .ah-idx-mkt {
   font-size: 10px;
@@ -4034,5 +4012,5 @@ body {
   border: 1px solid #e2e8f0;
   color: #475569;
 }
-.tech-pill.is-pos { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
-.tech-pill.is-neg { color: #15803d; background: #f0fdf4; border-color: #bbf7d0; }
+.tech-pill.is-pos { color: var(--c-up); background: var(--bg-surface); border-color: var(--border-subtle); }
+.tech-pill.is-neg { color: var(--c-down); background: var(--bg-surface); border-color: var(--border-subtle); }

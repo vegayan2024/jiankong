@@ -29,7 +29,7 @@ os.environ["no_proxy"] = "*"
 
 import uvicorn
 import mimetypes
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import Response, FileResponse, HTMLResponse
@@ -1425,6 +1425,15 @@ async def get_app_js():
     if js_file.exists():
         return Response(content=js_file.read_text(encoding="utf-8"), media_type="application/javascript; charset=utf-8")
     raise HTTPException(status_code=404, detail="app.js not found")
+
+
+@app.middleware("http")
+async def disable_static_cache(request: Request, call_next):
+    resp = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        resp.headers["Pragma"] = "no-cache"
+    return resp
 
 
 if WEB_DIR.exists():
