@@ -344,3 +344,59 @@ def fetch_minute_data(http_session, tencent_sym: str, prev_close: Optional[float
         "points": points,
     }
 
+
+
+def parse_macro_anchor_lines(lines: List[str]) -> List[Dict[str, Any]]:
+    """解析新浪离岸人民币汇率与纽约黄金/原油实时报文。"""
+    anchors: List[Dict[str, Any]] = []
+    for line in lines:
+        line = line.strip()
+        if not line or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        sym = k.replace("var hq_str_", "").strip()
+        body = v.strip().strip('";')
+        if not body:
+            continue
+        parts = body.split(",")
+        if sym == "fx_susdcnh" and len(parts) >= 18:
+            price = _safe_float(parts[1], None)
+            pct = _safe_float(parts[10], None)
+            if price and price > 0:
+                anchors.append({
+                    "code": "USDCNH",
+                    "name": "离岸人民币",
+                    "price": round(price, 4),
+                    "pct_change": round(pct, 2) if pct is not None else None,
+                    "unit": "",
+                    "time": f"{parts[17].strip()} {parts[0].strip()[:8]}",
+                    "source": "新浪外汇",
+                })
+        elif sym in ("hf_GC", "hf_CL") and len(parts) >= 14:
+            price = _safe_float(parts[0], None)
+            prev = _safe_float(parts[7], None)
+            if price and price > 0:
+                pct = round((price - prev) / prev * 100.0, 2) if (prev and prev > 0) else None
+                anchors.append({
+                    "code": "COMEX_GOLD" if sym == "hf_GC" else "WTI_OIL",
+                    "name": "COMEX黄金" if sym == "hf_GC" else "WTI原油",
+                    "price": round(price, 2),
+                    "pct_change": pct,
+                    "unit": "$",
+                    "time": f"{parts[12].strip()} {parts[6].strip()[:8]}",
+                    "source": "新浪外盘期货",
+                })
+    return anchors
+
+
+def fetch_macro_anchors(http_session) -> List[Dict[str, Any]]:
+    """获取真实宏观定价锚：离岸人民币 (USD/CNH)、COMEX黄金、WTI原油。"""
+    try:
+        url = "https://hq.sinajs.cn/list=fx_susdcnh,hf_GC,hf_CL"
+        resp = http_session.get(url, headers={"Referer": "https://finance.sina.com.cn/"}, timeout=3.5)
+        if resp.status_code == 200:
+            lines = resp.content.decode("gbk", errors="ignore").splitlines()
+            return parse_macro_anchor_lines(lines)
+    except Exception as e:
+        logger.debug(f"宏观定价锚获取异常: {e}")
+    return []

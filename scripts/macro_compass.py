@@ -63,6 +63,7 @@ class MacroCompassEngine:
                 "ah_premium_change": None,
                 "ah_premium_desc": None,
             },
+            "macro_anchors": [],
             "source": "本地实时行情指数比价计算",
             "last_sync_time": None,
         }
@@ -165,6 +166,10 @@ class MacroCompassEngine:
         now_str = time.strftime("%Y-%m-%d %H:%M:%S")
         self.cached_state["update_time"] = now_str
         self.cached_state["last_sync_time"] = now_str
+
+    def update_macro_anchors(self, anchors: list):
+        if anchors:
+            self.cached_state["macro_anchors"] = anchors
 
     def get_summary_pill_text(self) -> str:
         """生成顶部胶囊单行风格摘要（仅展示真实计算结果）。"""

@@ -325,3 +325,24 @@ def test_15_orderbook_and_minute_parser():
     assert ob is not None
     assert ob["bids"][0] == [4.59, 120]
     assert ob["asks"][0] == [4.60, 80]
+
+
+def test_16_tech_signals_and_macro_anchors():
+    """16. 本地日K技术面标签与宏观定价锚解析测试"""
+    from scripts.tech_signals import tech_signals
+    from scripts.quote_provider import parse_macro_anchor_lines
+
+    tech_signals.warm_up()
+    m = tech_signals.compute_tech_metrics("002469.SZ", 4.60)
+    assert m["ma20_bias_pct"] is not None
+    assert m["drawdown_1y_pct"] is not None
+    assert m["volatility_20d_pct"] is not None
+
+    lines = [
+        'var hq_str_fx_susdcnh="13:13:36,6.686900,6.687000,6.684500,115,6.684400,6.689500,6.678000,6.686900,离岸人民币（香港）,0.040000,0.002400,0.00172,,6.995700,6.642700,,2026-12-28";',
+        'var hq_str_hf_GC="3623.904,,3625.900,3626.300,3659.900,3597.500,13:13:43,3646.700,3659.700,0,3,2,2026-12-28,纽约黄金,0";',
+        'var hq_str_hf_CL="81.030,,81.000,81.010,81.380,79.890,13:13:46,80.930,80.930,0,1,5,2026-12-28,纽约原油,0";',
+    ]
+    anchors = parse_macro_anchor_lines(lines)
+    assert len(anchors) == 3
+    assert [a["code"] for a in anchors] == ["USDCNH", "COMEX_GOLD", "WTI_OIL"]

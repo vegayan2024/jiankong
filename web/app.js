@@ -2170,6 +2170,22 @@ function renderMacroCompass(data) {
   if (el.tipIntradayStatus) {
     el.tipIntradayStatus.textContent = data.last_sync_time ? `最近同步: ${data.last_sync_time}` : '等待实时行情计算...';
   }
+  const anchorsEl = document.getElementById('macro-anchors-list');
+  if (anchorsEl && Array.isArray(data.macro_anchors) && data.macro_anchors.length) {
+    anchorsEl.innerHTML = data.macro_anchors.map(a => {
+      const hasPct = typeof a.pct_change === 'number' && !Number.isNaN(a.pct_change);
+      const pct = hasPct ? a.pct_change : 0;
+      const cls = hasPct ? (pct > 0 ? 'is-up' : (pct < 0 ? 'is-down' : '')) : '';
+      const pctTxt = hasPct ? `${pct > 0 ? '+' : ''}${pct.toFixed(2)}%` : '--';
+      const priceTxt = `${a.unit || ''}${a.price}`;
+      return `
+        <div class="ah-idx-chip ${cls}" title="${escapeHtml(a.source || '')} · ${escapeHtml(a.time || '')}">
+          <span class="ah-idx-name">${escapeHtml(a.name)}</span>
+          <span class="ah-idx-price">${escapeHtml(priceTxt)}</span>
+          <span class="ah-idx-pct">${pctTxt}</span>
+        </div>`;
+    }).join('');
+  }
 }
 
 // ==========================================
@@ -3049,6 +3065,13 @@ function renderSingleCard(stock) {
           <div class="range-bar-fill" style="width: ${rangePct}%; background-color: ${isUp ? 'var(--c-up)' : (isDown ? 'var(--c-down)' : 'var(--accent-blue)')};"></div>
         </div>
       </div>
+
+      ${(stock.ma20_bias_pct !== null && stock.ma20_bias_pct !== undefined) || (stock.volatility_20d_pct !== null && stock.volatility_20d_pct !== undefined) || (stock.drawdown_1y_pct !== null && stock.drawdown_1y_pct !== undefined) ? `
+      <div class="tech-signal-row" title="基于本地日K缓存客观计算 (零网络请求)">
+        ${(stock.ma20_bias_pct !== null && stock.ma20_bias_pct !== undefined) ? `<span class="tech-pill ${stock.ma20_bias_pct >= 0 ? 'is-pos' : 'is-neg'}">MA20 ${stock.ma20_bias_pct >= 0 ? '+' : ''}${stock.ma20_bias_pct.toFixed(1)}%</span>` : ''}
+        ${(stock.drawdown_1y_pct !== null && stock.drawdown_1y_pct !== undefined) ? `<span class="tech-pill">撤 ${stock.drawdown_1y_pct.toFixed(1)}%</span>` : ''}
+        ${(stock.volatility_20d_pct !== null && stock.volatility_20d_pct !== undefined) ? `<span class="tech-pill">波 ${stock.volatility_20d_pct.toFixed(0)}%</span>` : ''}
+      </div>` : ''}
 
       <div class="card-bottom">
         <div class="threshold-tag">

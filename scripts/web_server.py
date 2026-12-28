@@ -62,7 +62,8 @@ from scripts.alert_engine import alert_engine
 from scripts.market_session import get_market_session, is_trading_day
 from scripts.push_notifier import push_notifier
 from scripts.health_monitor import health_monitor
-from scripts.quote_provider import fetch_chunk_with_failover, fetch_minute_data, tencent_breaker
+from scripts.quote_provider import fetch_chunk_with_failover, fetch_minute_data, fetch_macro_anchors, tencent_breaker
+from scripts.tech_signals import tech_signals
 from scripts.models import (
     StockQuoteResponse,
     WatchlistItemCreate,
@@ -382,6 +383,7 @@ def _fetch_single_chunk(chunk_items: List[Dict[str, Any]], now_ts: float, now_st
             shares = cfg.get("shares")
             pnl_pct = round((price - cost_price) / cost_price * 100.0, 2) if (cost_price and cost_price > 0) else None
             pnl_amount = round((price - cost_price) * shares, 2) if (cost_price and cost_price > 0 and shares and shares > 0) else None
+            tech_m = tech_signals.compute_tech_metrics(code, price)
 
             chunk_quotes[code] = {
                 "code": code,
@@ -407,6 +409,9 @@ def _fetch_single_chunk(chunk_items: List[Dict[str, Any]], now_ts: float, now_st
                 "shares": shares,
                 "pnl_pct": pnl_pct,
                 "pnl_amount": pnl_amount,
+                "ma20_bias_pct": tech_m.get("ma20_bias_pct"),
+                "drawdown_1y_pct": tech_m.get("drawdown_1y_pct"),
+                "volatility_20d_pct": tech_m.get("volatility_20d_pct"),
                 "quote_source": used_source,
                 "update_time": qdata["update_time"],
                 "update_datetime": qdata["update_datetime"],
@@ -451,8 +456,8 @@ def fetch_batch_quotes():
                     recent_alerts.insert(0, al)
                     push_executor.submit(dispatch_alert_push, al)
         except Exception as e:
-            chunk_errors.append(str(e))
-            logger.warning(f"获取并发结果异常: {e}")
+            chunk_errors.append(f"{type(e).__name__}: {e}")
+            logger.warning(f"获取并发结果异常: {type(e).__name__}: {e}")
 
     elapsed_ms = (time.monotonic() - t0) * 1000.0
     if fetched_count > 0:
@@ -728,7 +733,10 @@ async def background_polling_loop():
             # 交易日 10:00 风格题材时效指标自动刷新 (幂等，每日至多一次)
             if _should_run_theme_auto_refresh(now_dt):
                 asyncio.create_task(asyncio.to_thread(_run_theme_auto_refresh_job))
-            # 联动宏观与风格罗盘动量微调
+            # 联动宏观与风格罗盘动量微调 (每15秒同步一次真实宏观定价锚)
+            if loop_count % 5 == 0:
+                anchors = await asyncio.to_thread(fetch_macro_anchors, http_session)
+                macro_compass.update_macro_anchors(anchors)
             macro_compass.update_from_quotes(cached_quotes)
             all_quotes_list = list(cached_quotes.values())
             up_c = sum(1 for q in all_quotes_list if q.get("pct_change", 0) > 0)
@@ -771,7 +779,10 @@ async def background_polling_loop():
 @asynccontextmanager
 async def lifespan(app_inst: FastAPI):
     logger.info("🚀 正在预热行情、7x24快讯与巨潮信披数据...")
+    asyncio.create_task(asyncio.to_thread(tech_signals.warm_up))
     await asyncio.to_thread(fetch_batch_quotes)
+    anchors = await asyncio.to_thread(fetch_macro_anchors, http_session)
+    macro_compass.update_macro_anchors(anchors)
     await asyncio.to_thread(fetch_flash_news_sync)
     await asyncio.to_thread(fetch_cninfo_announcements_sync)
     # 异步预热 AIHOT 行业情报引擎 (不阻塞主服务启动)

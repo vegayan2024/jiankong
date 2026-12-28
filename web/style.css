@@ -68,7 +68,8 @@ body {
   font-family: var(--font-sans);
   font-size: 13px;
   line-height: 1.5;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -92,9 +93,10 @@ body {
 .dashboard-layout {
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  width: 100vw;
-  overflow: hidden;
+  min-height: 100vh;
+  height: auto;
+  width: 100%;
+  overflow: visible;
 }
 
 /* ==========================================
@@ -645,14 +647,16 @@ body {
 .main-content {
   display: flex;
   flex: 1;
-  overflow: hidden;
+  overflow: visible;
+  align-items: flex-start;
 }
 
 .watchlist-section {
   flex: 72;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: visible;
+  min-width: 0;
   background: var(--bg-app);
   border-right: 1px solid var(--border-subtle);
 }
@@ -757,7 +761,8 @@ body {
 /* Cards Grid View */
 .cards-grid {
   flex: 1;
-  overflow-y: auto;
+  overflow-y: visible;
+  height: auto;
   padding: 14px 18px;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
@@ -1038,7 +1043,9 @@ body {
 /* Table View */
 .table-wrapper {
   flex: 1;
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: visible;
+  height: auto;
   padding: 14px 18px;
 }
 
@@ -1085,6 +1092,10 @@ body {
   flex-direction: column;
   background: #ffffff;
   overflow: hidden;
+  position: sticky;
+  top: 8px;
+  height: calc(100vh - 16px);
+  max-height: calc(100vh - 16px);
   border-left: 1px solid var(--border-subtle);
 }
 
@@ -2090,7 +2101,7 @@ body {
   flex-direction: column;
   background: #ffffff;
   border-bottom: 2px solid var(--border-subtle);
-  max-height: 520px;
+  max-height: 360px;
   overflow-y: auto;
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
   animation: slideDown 0.2s ease-out;
@@ -2922,8 +2933,9 @@ body {
   display: flex;
   flex-direction: column;
   flex: 1;
-  height: calc(100vh - 56px);
-  overflow: hidden;
+  height: auto;
+  min-height: calc(100vh - 56px);
+  overflow: visible;
 }
 
 
@@ -2989,8 +3001,9 @@ body {
   display: flex;
   flex-direction: column;
   flex: 1;
-  height: calc(100vh - 56px);
-  overflow: hidden;
+  height: auto;
+  min-height: calc(100vh - 56px);
+  overflow: visible;
 }
 
 /* 行业信息主体布局 */
@@ -4004,3 +4017,22 @@ body {
   color: var(--text-main);
   resize: vertical;
 }
+
+/* Local Technical Signals Pills */
+.tech-signal-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+.tech-pill {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #475569;
+}
+.tech-pill.is-pos { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
+.tech-pill.is-neg { color: #15803d; background: #f0fdf4; border-color: #bbf7d0; }
