@@ -12,14 +12,19 @@ const state = {
   mainFilter: 'ALL',   // ALL | INDEX | ETF | THEMES | TERMINAL | A | HK
   groupFilter: 'ALL',  // ALL | INDEX | ETF | THEMES | TERMINAL | <group-name>
   searchQuery: '',
-  viewMode: 'grouped', // 'grouped' | 'card' | 'table'
-  sortMode: 'default', // 'default' | 'pct-desc' | 'pct-asc' | 'volatility'
+  viewMode: localStorage.getItem('jiankong_view_mode') || 'grouped', // 'grouped' | 'card' | 'table'
+  sortMode: localStorage.getItem('jiankong_sort_mode') || 'default', // 'default' | 'pct-desc' | 'pct-asc' | 'volatility'
+  onlyHoldings: localStorage.getItem('jiankong_only_holdings') === '1',
+  onlyAlerted: localStorage.getItem('jiankong_only_alerted') === '1',
+  titleTickerEnabled: localStorage.getItem('jiankong_title_ticker') === '1',
   activeTab: 'tab-alerts',
   newsFilter: 'all',   // 'all' | 'hits'
   pollInterval: null,
   ws: null,
   activeDetailCode: null,
-  foldedGroups: new Set(),
+  foldedGroups: new Set((() => {
+    try { return JSON.parse(localStorage.getItem('jiankong_folded_groups') || '[]'); } catch { return []; }
+  })()),
   themesRanking: null,       // 问财热度排行数据 {window, generated_at, trace_id, items[], ...}
   themesRankingError: null,  // 最近一次获取/刷新失败的真实原因(显式提示, 不静默)
   boardLeadersCache: new Map(),  // 板块头部代表公司二级内容当日缓存 (key=板块code)
@@ -298,12 +303,32 @@ function bindEvents() {
 
   // View Mode Switcher (Grouped vs Flat Grid vs Table)
   if (el.viewMode) {
+    // 恢复持久化的视图模式 UI 状态
+    if (state.viewMode !== 'grouped') {
+      el.viewMode.querySelectorAll('.seg-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.view === state.viewMode);
+      });
+      if (state.viewMode === 'table') {
+        if (el.cardsContainer) el.cardsContainer.style.display = 'none';
+        if (el.tableContainer) el.tableContainer.style.display = 'block';
+      } else if (state.viewMode === 'card') {
+        if (el.cardsContainer) {
+          el.cardsContainer.style.display = 'grid';
+          el.cardsContainer.className = 'cards-grid';
+        }
+        if (el.tableContainer) el.tableContainer.style.display = 'none';
+      }
+    }
+
     el.viewMode.addEventListener('click', (e) => {
       const btn = e.target.closest('.seg-btn');
       if (!btn) return;
       el.viewMode.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       state.viewMode = btn.dataset.view;
+      if (state.viewMode !== 'docking') {
+        localStorage.setItem('jiankong_view_mode', state.viewMode);
+      }
       if (state.viewMode === 'docking') {
         initDockingLayout();
         return;
@@ -358,15 +383,163 @@ function bindEvents() {
     }
   });
 
-  // Sort Chips
-  document.querySelectorAll('.sort-chip').forEach(chip => {
+  // Sort Chips (仅绑定带 data-sort 的排序按钮)
+  document.querySelectorAll('.sort-chip[data-sort]').forEach(chip => {
+    chip.classList.toggle('active', chip.dataset.sort === state.sortMode);
     chip.addEventListener('click', () => {
-      document.querySelectorAll('.sort-chip').forEach(c => c.classList.remove('active'));
+      document.querySelectorAll('.sort-chip[data-sort]').forEach(c => c.classList.remove('active'));
       chip.classList.add('active');
       state.sortMode = chip.dataset.sort;
+      localStorage.setItem('jiankong_sort_mode', state.sortMode);
       renderMatrix();
     });
   });
+
+  // 快捷过滤: 仅持仓 / 仅异动 / 全部折叠展开
+  const btnOnlyHoldings = document.getElementById('btn-filter-holdings');
+  const btnOnlyAlerted = document.getElementById('btn-filter-alerted');
+  const btnToggleAllFold = document.getElementById('btn-toggle-all-fold');
+
+  if (btnOnlyHoldings) {
+    btnOnlyHoldings.classList.toggle('active', state.onlyHoldings);
+    btnOnlyHoldings.addEventListener('click', () => {
+      state.onlyHoldings = !state.onlyHoldings;
+      localStorage.setItem('jiankong_only_holdings', state.onlyHoldings ? '1' : '0');
+      btnOnlyHoldings.classList.toggle('active', state.onlyHoldings);
+      renderMatrix();
+    });
+  }
+
+  if (btnOnlyAlerted) {
+    btnOnlyAlerted.classList.toggle('active', state.onlyAlerted);
+    btnOnlyAlerted.addEventListener('click', () => {
+      state.onlyAlerted = !state.onlyAlerted;
+      localStorage.setItem('jiankong_only_alerted', state.onlyAlerted ? '1' : '0');
+      btnOnlyAlerted.classList.toggle('active', state.onlyAlerted);
+      renderMatrix();
+    });
+  }
+
+  if (btnToggleAllFold) {
+    btnToggleAllFold.addEventListener('click', () => {
+      const allGroups = Array.from(new Set(state.quotes.map(q => q.group || '自选')));
+      const allFolded = allGroups.length > 0 && allGroups.every(g => state.foldedGroups.has(g));
+      if (allFolded) {
+        state.foldedGroups.clear();
+        btnToggleAllFold.textContent = '⇕ 全部折叠';
+      } else {
+        allGroups.forEach(g => state.foldedGroups.add(g));
+        btnToggleAllFold.textContent = '⇕ 全部展开';
+      }
+      localStorage.setItem('jiankong_folded_groups', JSON.stringify(Array.from(state.foldedGroups)));
+      renderMatrix();
+    });
+  }
+
+  // 浏览器标签页标题实时盯盘开关
+  const btnTitleTicker = document.getElementById('btn-title-ticker');
+  if (btnTitleTicker) {
+    btnTitleTicker.classList.toggle('is-active-toggle', state.titleTickerEnabled);
+    btnTitleTicker.addEventListener('click', () => {
+      state.titleTickerEnabled = !state.titleTickerEnabled;
+      localStorage.setItem('jiankong_title_ticker', state.titleTickerEnabled ? '1' : '0');
+      btnTitleTicker.classList.toggle('is-active-toggle', state.titleTickerEnabled);
+      updateBrowserTitleTicker();
+      showToast(state.titleTickerEnabled ? '已开启标签页标题实时盯盘' : '已关闭标签页标题实时盯盘', 'info');
+    });
+  }
+
+  // 添加标的：模糊联想搜索下拉
+  const suggestDropdown = document.getElementById('code-suggest-dropdown');
+  if (el.inputCode && suggestDropdown) {
+    const doSuggest = debounce(async (kw) => {
+      const q = (kw || '').trim();
+      if (!q || q.length < 1) {
+        suggestDropdown.style.display = 'none';
+        return;
+      }
+      try {
+        const resp = await fetch(`/api/stocks/search?q=${encodeURIComponent(q)}&limit=10`);
+        const res = await resp.json();
+        const list = (res && res.data) || [];
+        if (!list.length) {
+          suggestDropdown.style.display = 'none';
+          return;
+        }
+        suggestDropdown.innerHTML = list.map(item => `
+          <div class="code-suggest-item" data-code="${escapeHtml(item.code)}" data-name="${escapeHtml(item.name)}" data-type="${escapeHtml(item.asset_type || 'stock')}">
+            <div class="suggest-left">
+              <span class="suggest-code">${escapeHtml(item.code)}</span>
+              <span class="suggest-name">${escapeHtml(item.name)}</span>
+            </div>
+            <span class="suggest-meta">${item.asset_type === 'etf' ? 'ETF' : (item.market || 'A股')}</span>
+          </div>
+        `).join('');
+        suggestDropdown.style.display = 'block';
+      } catch (err) {
+        suggestDropdown.style.display = 'none';
+      }
+    }, 220);
+
+    el.inputCode.addEventListener('input', (e) => {
+      doSuggest(e.target.value);
+    });
+
+    suggestDropdown.addEventListener('click', (e) => {
+      const itemEl = e.target.closest('.code-suggest-item');
+      if (!itemEl) return;
+      el.inputCode.value = itemEl.dataset.code || '';
+      if (el.inputName) el.inputName.value = itemEl.dataset.name || '';
+      if (el.inputAssetType && itemEl.dataset.type) {
+        el.inputAssetType.value = itemEl.dataset.type;
+      }
+      suggestDropdown.style.display = 'none';
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#modal-add')) return;
+      if (!e.target.closest('#input-code') && !e.target.closest('#code-suggest-dropdown')) {
+        suggestDropdown.style.display = 'none';
+      }
+    });
+  }
+
+  // 详情抽屉：保存复盘笔记 / 买卖点逻辑
+  const btnSaveNote = document.getElementById('btn-save-note');
+  const noteInput = document.getElementById('drawer-note-input');
+  if (btnSaveNote && noteInput) {
+    const saveNoteAction = async () => {
+      if (!state.activeDetailCode) return;
+      const code = state.activeDetailCode;
+      const noteText = noteInput.value;
+      const statusEl = document.getElementById('drawer-note-status');
+      try {
+        btnSaveNote.disabled = true;
+        const resp = await fetch(`/api/watchlist/${encodeURIComponent(code)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ note: noteText }),
+        });
+        if (!resp.ok) throw new Error('保存失败');
+        const target = state.quotes.find(q => q.code === code);
+        if (target) target.note = noteText.trim();
+        if (statusEl) statusEl.textContent = `已保存 (${new Date().toLocaleTimeString('zh-CN', { hour12: false })})`;
+        renderMatrix();
+        showToast('复盘笔记已保存', 'success');
+      } catch (err) {
+        showToast(`保存笔记失败: ${err.message}`, 'error');
+      } finally {
+        btnSaveNote.disabled = false;
+      }
+    };
+    btnSaveNote.addEventListener('click', saveNoteAction);
+    noteInput.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        saveNoteAction();
+      }
+    });
+  }
 
   // Right Side Intel Tabs
   document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -727,6 +900,15 @@ window.openThresholdModal = openThresholdModal;
 
 function openDrawer(code) {
   state.activeDetailCode = code;
+  const noteInput = document.getElementById('drawer-note-input');
+  const noteStatus = document.getElementById('drawer-note-status');
+  const target = state.quotes.find(q => q.code === code);
+  if (noteInput) {
+    noteInput.value = (target && target.note) ? target.note : '';
+  }
+  if (noteStatus) {
+    noteStatus.textContent = (target && target.note) ? '已加载本地笔记 (Ctrl+Enter 保存)' : '已持久化至 watchlist.json';
+  }
   el.drawerOverlay.style.display = 'block';
   el.drawerDetail.style.display = 'flex';
   loadStockDetail(code);
@@ -2103,6 +2285,7 @@ async function refreshData(manual = false) {
 
     // 智能局部更新（若无结构变化则执行微补丁更新）
     renderCoreIndicesBar();
+    updateBrowserTitleTicker();
     smartUpdateMatrix();
 
     // 若详情抽屉打开，仅局部刷新实时指标卡，避免重绘图表打断用户缩放视野
@@ -2416,6 +2599,14 @@ function getFilteredAndSortedQuotes() {
     );
   }
 
+  // 3.5 快捷过滤：仅持仓 / 仅异动
+  if (state.onlyHoldings) {
+    list = list.filter(q => typeof q.shares === 'number' && q.shares > 0);
+  }
+  if (state.onlyAlerted) {
+    list = list.filter(q => typeof q.pct_change === 'number' && !Number.isNaN(q.pct_change) && Math.abs(q.pct_change) >= (q.threshold || 3.0));
+  }
+
   // 4. Sorting
   if (state.sortMode === 'pct-desc') {
     list.sort((a, b) => (b.pct_change || 0) - (a.pct_change || 0));
@@ -2425,12 +2616,18 @@ function getFilteredAndSortedQuotes() {
     list.sort((a, b) => Math.abs(b.pct_change || 0) - Math.abs(a.pct_change || 0));
   } else {
     // Default recommended priority:
+    // 0: Personal Watchlist ('自选' / '个人自选')
     // 1: Indices
     // 2: Hot ETFs
     // 3: Style Theme Leaders
     // 4: Terminal Industrial Base Stocks
     const typePriority = { 'index': 1, 'etf': 2, 'stock': 3 };
     list.sort((a, b) => {
+      const aIsWatchlist = (a.group === '自选' || a.group === '个人自选');
+      const bIsWatchlist = (b.group === '自选' || b.group === '个人自选');
+      if (aIsWatchlist && !bIsWatchlist) return -1;
+      if (!aIsWatchlist && bIsWatchlist) return 1;
+
       const pA = typePriority[a.asset_type] || 3;
       const pB = typePriority[b.asset_type] || 3;
       if (pA !== pB) return pA - pB;
@@ -2493,6 +2690,7 @@ function getGroupTagClass(item) {
 // Category & Group Helpers
 // ==========================================
 function getGroupIcon(groupName) {
+  if (groupName === '自选' || groupName === '个人自选') return '⭐';
   if (groupName === '主要指数') return '📊';
   if (groupName.startsWith('热点ETF:大宗') || groupName.startsWith('热点ETF:黄金')) return '🏆';
   if (groupName.startsWith('热点ETF:硬科技') || groupName.startsWith('热点ETF:芯片')) return '💾';
@@ -2522,6 +2720,7 @@ function getGroupIcon(groupName) {
 }
 
 function getGroupPriority(g) {
+  if (g === '自选' || g === '个人自选') return 0;
   if (g === '主要指数') return 1;
   if (g.startsWith('热点ETF:')) return 2;
   if (g.startsWith('风格:')) {
@@ -2560,7 +2759,52 @@ window.toggleGroupFold = function(safeGName) {
   } else {
     state.foldedGroups.add(gName);
   }
+  localStorage.setItem('jiankong_folded_groups', JSON.stringify(Array.from(state.foldedGroups)));
   renderMatrix();
+};
+
+const DEFAULT_PAGE_TITLE = 'A股 / 港股 / 指数 / ETF 资产实时监控系统 - Quant Radar (Jiankong)';
+function updateBrowserTitleTicker() {
+  if (!state.titleTickerEnabled) {
+    if (document.title !== DEFAULT_PAGE_TITLE) document.title = DEFAULT_PAGE_TITLE;
+    return;
+  }
+  if (!state.quotes || !state.quotes.length) return;
+  const parts = [];
+  const sh = state.quotes.find(q => q.code === '000001.SH');
+  if (sh && typeof sh.pct_change === 'number') {
+    const s = sh.pct_change > 0 ? '+' : '';
+    parts.push(`上证 ${s}${sh.pct_change.toFixed(2)}%`);
+  }
+  const starred = state.quotes.filter(q => (q.group === '自选' || q.group === '个人自选') && typeof q.pct_change === 'number');
+  starred.slice(0, 3).forEach(q => {
+    const s = q.pct_change > 0 ? '+' : '';
+    parts.push(`${q.name} ${s}${q.pct_change.toFixed(2)}%`);
+  });
+  document.title = parts.length ? `${parts.join(' | ')} - Quant Radar` : DEFAULT_PAGE_TITLE;
+}
+
+window.toggleWatchlistStar = async function(code) {
+  try {
+    const resp = await fetch(`/api/watchlist/${encodeURIComponent(code)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ toggle_watchlist: true }),
+    });
+    if (!resp.ok) throw new Error('操作失败');
+    const res = await resp.json();
+    const updated = res.data || {};
+    const target = state.quotes.find(q => q.code === code);
+    if (target) {
+      target.group = updated.group || '自选';
+      target.prev_group = updated.prev_group;
+    }
+    const isNowStar = (updated.group === '自选' || updated.group === '个人自选');
+    showToast(`${updated.name || code} 已${isNowStar ? '置顶加入「⭐ 自选」' : `移回「${updated.group}」`}`, 'success');
+    renderMatrix();
+  } catch (err) {
+    showToast(`切换自选失败: ${err.message}`, 'error');
+  }
 };
 
 // ==========================================
@@ -3037,6 +3281,7 @@ function renderSingleCard(stock) {
             <span class="stock-name">${safeName}</span>
             <span class="${badge.className}">${badge.text}</span>
             ${getAnnSignalBadgeHtml(stock.code)}
+            ${(stock.note && stock.note.trim()) ? `<span class="note-badge-mini" title="${escapeHtml(stock.note)}">📝</span>` : ''}
           </div>
           <span class="stock-code">${safeCode}</span>
         </div>
@@ -3081,6 +3326,9 @@ function renderSingleCard(stock) {
           ${(stock.pnl_pct !== null && stock.pnl_pct !== undefined) ? `<span class="pnl-badge ${stock.pnl_pct >= 0 ? 'is-up' : 'is-down'}" title="持仓成本: ${stock.cost_price}${stock.pnl_amount !== null && stock.pnl_amount !== undefined ? ' · 盈亏额: ' + stock.pnl_amount : ''}">${stock.pnl_pct >= 0 ? '+' : ''}${stock.pnl_pct.toFixed(2)}%</span>` : ''}
         </div>
         <div class="card-actions">
+          <button class="action-chip star-btn ${(stock.group === '自选' || stock.group === '个人自选') ? 'is-starred' : ''}" onclick="event.stopPropagation(); toggleWatchlistStar('${jsCode}')" title="${(stock.group === '自选' || stock.group === '个人自选') ? '移出个人自选 (恢复原分组)' : '一键星标加入个人自选置顶'}">
+            ${(stock.group === '自选' || stock.group === '个人自选') ? '⭐' : '☆'}
+          </button>
           <button class="action-chip" onclick="event.stopPropagation(); toggleStockEnabled('${jsCode}', ${!stock.enabled})" title="${stock.enabled ? '暂停监控' : '开启监控'}">
             ${stock.enabled ? '🟢 监控' : '⏸️ 暂停'}
           </button>
@@ -3104,7 +3352,7 @@ function smartUpdateMatrix() {
   if (el.filteredCount) el.filteredCount.textContent = `显示 ${items.length} 个标的`;
 
   const foldedArr = Array.from(state.foldedGroups || []).sort().join(',');
-  const currentFingerprint = `${state.mainFilter}_${state.groupFilter}_${state.searchQuery}_${state.viewMode}_${state.sortMode}_${items.length}_${foldedArr}`;
+  const currentFingerprint = `${state.mainFilter}_${state.groupFilter}_${state.searchQuery}_${state.viewMode}_${state.sortMode}_${state.onlyHoldings}_${state.onlyAlerted}_${items.length}_${foldedArr}`;
 
   const hasDom = (state.viewMode === 'table')
     ? (el.tableBody && el.tableBody.children.length > 0 && !el.tableBody.querySelector('.text-dim'))
@@ -3310,7 +3558,7 @@ function renderGrouped(items) {
     groupMap.get(g).push(item);
   });
 
-  // Sort groups: 主要指数 -> 热点ETF -> 风格题材 -> 基础盘行业
+  // Sort groups: 个人自选 -> 主要指数 -> 热点ETF -> 风格题材 -> 基础盘行业
   const sortedGroupNames = Array.from(groupMap.keys()).sort((a, b) => {
     const pA = getGroupPriority(a);
     const pB = getGroupPriority(b);
@@ -3460,7 +3708,7 @@ function renderTable(items) {
     return `
       <tr class="${!stock.enabled ? 'is-disabled' : ''}" data-code="${escapeHtml(stock.code)}" onclick="handleCardClick(event, '${escapeJsArg(stock.code)}')" style="cursor: pointer;">
         <td><strong class="stock-code" style="color:var(--text-main);">${escapeHtml(stock.code)}</strong></td>
-        <td><strong>${escapeHtml(stock.name)}</strong></td>
+        <td><strong>${escapeHtml(stock.name)}</strong>${(stock.note && stock.note.trim()) ? `<span class="note-badge-mini" title="${escapeHtml(stock.note)}">📝</span>` : ''}</td>
         <td><span class="${badge.className}">${escapeHtml(badge.text)}</span></td>
         <td><span class="${getGroupTagClass(stock)}">${escapeHtml(stock.group || '自选')}</span></td>
         <td class="text-right"><span style="font-family: var(--font-mono); font-weight:700; ${colorStyle}">${currency}${formattedPrice}</span></td>
@@ -3476,6 +3724,7 @@ function renderTable(items) {
           </button>
         </td>
         <td class="text-center">
+          <button class="action-chip star-btn ${(stock.group === '自选' || stock.group === '个人自选') ? 'is-starred' : ''}" onclick="event.stopPropagation(); toggleWatchlistStar('${escapeJsArg(stock.code)}')" title="一键切换个人自选" style="margin-right:4px;">${(stock.group === '自选' || stock.group === '个人自选') ? '⭐' : '☆'}</button>
           <button class="action-chip danger" onclick="event.stopPropagation(); deleteStock('${stock.code}', '${stock.name}')" title="删除">🗑️</button>
         </td>
       </tr>

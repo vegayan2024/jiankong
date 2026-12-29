@@ -12,6 +12,7 @@ import time
 import json
 import asyncio
 import logging
+import threading
 import urllib.request
 from collections import OrderedDict
 from pathlib import Path
@@ -407,6 +408,8 @@ def _fetch_single_chunk(chunk_items: List[Dict[str, Any]], now_ts: float, now_st
                 "enabled": is_enabled,
                 "cost_price": cost_price,
                 "shares": shares,
+                "note": cfg.get("note", ""),
+                "prev_group": cfg.get("prev_group"),
                 "pnl_pct": pnl_pct,
                 "pnl_amount": pnl_amount,
                 "ma20_bias_pct": tech_m.get("ma20_bias_pct"),
@@ -855,13 +858,26 @@ async def get_features_endpoint():
     return {"status": "success", "data": get_feature_flags()}
 
 
+def _enrich_sentiment_turnover(sentiment_data: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """若东财两市成交额偶发缺失，用腾讯实时上证+深证成交额(万元->亿元)客观补齐。"""
+    if not isinstance(sentiment_data, dict):
+        return sentiment_data
+    mb = sentiment_data.get("market_breadth")
+    if isinstance(mb, dict) and mb.get("total_amount_yi") is None:
+        sh_amt = (cached_quotes.get("000001.SH") or {}).get("amount")
+        sz_amt = (cached_quotes.get("399001.SZ") or {}).get("amount")
+        if sh_amt and sz_amt and sh_amt > 0 and sz_amt > 0:
+            mb["total_amount_yi"] = round((float(sh_amt) + float(sz_amt)) / 10000.0, 2)
+    return sentiment_data
+
+
 @app.get("/api/sentiment/summary")
 async def get_sentiment_summary_endpoint():
     """获取全市场短线情绪温度计、连板天梯与打板情绪"""
     try:
         from scripts.sentiment_engine import sentiment_engine
         res = await asyncio.to_thread(sentiment_engine.get_sentiment_summary)
-        return res
+        return _enrich_sentiment_turnover(res)
     except Exception as e:
         logger.error(f"获取短线情绪数据异常: {e}")
         return {"status": "error", "message": str(e)}
@@ -901,7 +917,7 @@ async def get_overview(group: Optional[str] = None, market: Optional[str] = None
     sentiment_data = None
     try:
         from scripts.sentiment_engine import sentiment_engine
-        sentiment_data = sentiment_engine.get_sentiment_summary()
+        sentiment_data = _enrich_sentiment_turnover(sentiment_engine.get_sentiment_summary())
     except Exception as e:
         logger.debug(f"聚合概览读取情绪数据跳过: {e}")
 
@@ -1257,6 +1273,8 @@ async def update_stock(code: str, req: WatchlistItemUpdate):
         group=req.group,
         cost_price=req.cost_price,
         shares=req.shares,
+        note=req.note,
+        toggle_watchlist=req.toggle_watchlist,
     )
     if not item:
         raise HTTPException(status_code=404, detail="未找到该标的")
@@ -1266,12 +1284,14 @@ async def update_stock(code: str, req: WatchlistItemUpdate):
             cached_quotes[code]["enabled"] = req.enabled
         if req.threshold is not None:
             cached_quotes[code]["threshold"] = req.threshold
-        if req.group is not None:
-            cached_quotes[code]["group"] = req.group
+        cached_quotes[code]["group"] = item.get("group", "自选")
+        cached_quotes[code]["prev_group"] = item.get("prev_group")
         if req.cost_price is not None:
             cached_quotes[code]["cost_price"] = item.get("cost_price")
         if req.shares is not None:
             cached_quotes[code]["shares"] = item.get("shares")
+        if req.note is not None:
+            cached_quotes[code]["note"] = item.get("note", "")
         cp = cached_quotes[code].get("cost_price")
         sh = cached_quotes[code].get("shares")
         pr = cached_quotes[code].get("price", 0.0)
@@ -1279,6 +1299,185 @@ async def update_stock(code: str, req: WatchlistItemUpdate):
         cached_quotes[code]["pnl_amount"] = round((pr - cp) * sh, 2) if (cp and cp > 0 and sh and sh > 0 and pr > 0) else None
 
     return StandardApiResponse(status="success", data=item)
+
+
+# ==============================================================================
+# 证券名称 / 代码 / 拼音首字母 模糊联想搜索 (含本地 7 天缓存)
+# ==============================================================================
+_symbol_dict_cache: List[Dict[str, str]] = []
+_symbol_dict_loaded_at: float = 0.0
+_symbol_dict_lock = threading.Lock()
+_SYMBOL_DICT_FILE = JIANKONG_DIR / "scratch" / "symbol_dict.json"
+
+
+def _cn_pinyin_initials(text: str) -> str:
+    """零依赖提取中文拼音首字母（基于 GBK 编码区间）+ 保留 ASCII 字母数字。"""
+    if not text:
+        return ""
+    res = []
+    # GBK 一级汉字拼音首字母边界表
+    boundaries = [
+        (0xB0A1, "a"), (0xB0C5, "b"), (0xB2C1, "c"), (0xB4EE, "d"),
+        (0xB6EA, "e"), (0xB7A2, "f"), (0xB8C1, "g"), (0xB9FE, "h"),
+        (0xBBF7, "j"), (0xBFA6, "k"), (0xC0AC, "l"), (0xC2E8, "m"),
+        (0xC4C3, "n"), (0xC5B6, "o"), (0xC5BE, "p"), (0xC6DA, "q"),
+        (0xC8BB, "r"), (0xC8F6, "s"), (0xCBFA, "t"), (0xCDDA, "w"),
+        (0xCEF4, "x"), (0xD1B9, "y"), (0xD4D1, "z"),
+    ]
+    for ch in text:
+        if ch.isascii():
+            if ch.isalnum():
+                res.append(ch.lower())
+            continue
+        try:
+            b = ch.encode("gbk")
+            if len(b) == 2:
+                val = (b[0] << 8) + b[1]
+                if val < 0xB0A1 or val > 0xD7F9:
+                    continue
+                letter = "z"
+                for i in range(len(boundaries) - 1, -1, -1):
+                    if val >= boundaries[i][0]:
+                        letter = boundaries[i][1]
+                        break
+                res.append(letter)
+        except Exception:
+            continue
+    return "".join(res)
+
+
+def _load_or_build_symbol_dict() -> List[Dict[str, str]]:
+    global _symbol_dict_cache, _symbol_dict_loaded_at
+    now = time.time()
+    with _symbol_dict_lock:
+        if _symbol_dict_cache and (now - _symbol_dict_loaded_at < 86400):
+            return _symbol_dict_cache
+        if _SYMBOL_DICT_FILE.exists():
+            try:
+                mtime = _SYMBOL_DICT_FILE.stat().st_mtime
+                if now - mtime < 7 * 86400:
+                    data = json.loads(_SYMBOL_DICT_FILE.read_text(encoding="utf-8"))
+                    if isinstance(data, list) and len(data) > 100:
+                        _symbol_dict_cache = data
+                        _symbol_dict_loaded_at = now
+                        return _symbol_dict_cache
+            except Exception as e:
+                logger.warning(f"读取本地证券字典缓存失败: {e}")
+
+        merged: Dict[str, Dict[str, str]] = {}
+
+        def _put(code: str, symbol: str, name: str, market: str, asset_type: str):
+            if not code or not name:
+                return
+            if code not in merged:
+                merged[code] = {
+                    "code": code,
+                    "symbol": symbol,
+                    "name": name,
+                    "market": market,
+                    "asset_type": asset_type,
+                    "pinyin": _cn_pinyin_initials(name),
+                }
+
+        # 1. 先纳入现有监控池标的
+        for s in watchlist_manager.snapshot_items():
+            _put(s.get("code", ""), s.get("symbol", ""), s.get("name", ""), s.get("market", "SH"), s.get("asset_type", "stock"))
+
+        # 2. A股全市场代码名称 (ak.stock_info_a_code_name 轻量快速)
+        try:
+            import akshare as ak
+            df_a = ak.stock_info_a_code_name()
+            if df_a is not None and not df_a.empty:
+                for _, row in df_a.iterrows():
+                    sym = str(row.get("code", "")).strip().zfill(6)
+                    nm = str(row.get("name", "")).strip()
+                    if not sym or not nm:
+                        continue
+                    if sym.startswith(("6", "9")):
+                        mkt = "SH"
+                    elif sym.startswith(("4", "8")):
+                        mkt = "BJ"
+                    else:
+                        mkt = "SZ"
+                    _put(f"{sym}.{mkt}", sym, nm, mkt, "stock")
+        except Exception as e:
+            logger.warning(f"拉取 A股代码字典失败: {e}")
+
+        # 3. 场内 ETF (新浪/东财轻量)
+        try:
+            import akshare as ak
+            df_etf = ak.fund_etf_category_sina(symbol="ETF基金")
+            if df_etf is not None and not df_etf.empty:
+                for _, row in df_etf.iterrows():
+                    raw_c = str(row.get("代码", "")).strip().lower()
+                    nm = str(row.get("名称", "")).strip()
+                    if not raw_c or not nm:
+                        continue
+                    if raw_c.startswith("sh"):
+                        sym = raw_c[2:]
+                        mkt = "SH"
+                    elif raw_c.startswith("sz"):
+                        sym = raw_c[2:]
+                        mkt = "SZ"
+                    else:
+                        continue
+                    _put(f"{sym}.{mkt}", sym, nm, mkt, "etf")
+        except Exception as e:
+            logger.warning(f"拉取 ETF代码字典失败: {e}")
+
+        # 4. 港股通/港股常见标的兜底 (从东财港股实时或本地常见)
+        try:
+            import akshare as ak
+            df_hk = ak.stock_hk_spot_em()
+            if df_hk is not None and not df_hk.empty:
+                for _, row in df_hk.iterrows():
+                    sym = str(row.get("代码", "")).strip().zfill(5)
+                    nm = str(row.get("名称", "")).strip()
+                    if sym and nm:
+                        _put(f"{sym}.HK", sym, nm, "HK", "stock")
+        except Exception as e:
+            logger.warning(f"拉取 港股代码字典失败: {e}")
+
+        result = list(merged.values())
+        if len(result) > 50:
+            try:
+                _SYMBOL_DICT_FILE.parent.mkdir(parents=True, exist_ok=True)
+                _SYMBOL_DICT_FILE.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+            except Exception as e:
+                logger.warning(f"写入证券字典缓存失败: {e}")
+        _symbol_dict_cache = result
+        _symbol_dict_loaded_at = now
+        return _symbol_dict_cache
+
+
+@app.get("/api/stocks/search")
+async def search_stocks(q: str = "", limit: int = 12):
+    kw = (q or "").strip()
+    if not kw:
+        return {"status": "success", "data": []}
+    kw_lower = kw.lower()
+    kw_upper = kw.upper()
+    items = await asyncio.to_thread(_load_or_build_symbol_dict)
+
+    exact_or_prefix = []
+    contains = []
+    for it in items:
+        code = it["code"]
+        sym = it["symbol"]
+        name = it["name"]
+        py = it.get("pinyin", "")
+        if sym == kw_upper or code == kw_upper or name == kw:
+            exact_or_prefix.append((0, it))
+        elif sym.startswith(kw_upper) or code.startswith(kw_upper) or py.startswith(kw_lower) or name.lower().startswith(kw_lower):
+            exact_or_prefix.append((1, it))
+        elif kw_lower in sym.lower() or kw_lower in name.lower() or kw_lower in py:
+            contains.append((2, it))
+
+    exact_or_prefix.sort(key=lambda x: (x[0], len(x[1]["code"])))
+    combined = [x[1] for x in exact_or_prefix[:limit]]
+    if len(combined) < limit:
+        combined.extend([x[1] for x in contains[: limit - len(combined)]])
+    return {"status": "success", "data": combined}
 
 
 @app.get("/api/check-code/{code}")

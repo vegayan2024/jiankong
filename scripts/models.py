@@ -72,6 +72,8 @@ class WatchlistItemUpdate(BaseModel):
     group: Optional[str] = Field(None, min_length=1, description="所属分组")
     cost_price: Optional[float] = Field(None, ge=0.0, description="持仓成本价 (0表示清除)")
     shares: Optional[float] = Field(None, ge=0.0, description="持仓股数 (0表示清除)")
+    note: Optional[str] = Field(None, max_length=2000, description="个人复盘笔记/买卖点逻辑 (空字符串表示清除)")
+    toggle_watchlist: Optional[bool] = Field(None, description="快捷切换是否加入自选分组")
 
 
 # ==============================================================================

@@ -3,6 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Quant Radar">
+  <link rel="manifest" href="manifest.json">
   <title>A股 / 港股 / 指数 / ETF 资产实时监控系统 - Quant Radar (Jiankong)</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="gridstack.min.css">
@@ -86,6 +91,9 @@
       <div class="nav-right">
         <button id="btn-cmd-palette" class="btn btn-secondary" title="万能命令面板 (Ctrl + K)" style="font-family:var(--font-mono); font-size:11.5px;">
           ⌘K
+        </button>
+        <button id="btn-title-ticker" class="btn btn-secondary btn-icon" title="开启/关闭浏览器标签页标题实时盯盘">
+          <span id="title-ticker-icon">📺</span>
         </button>
         <button id="btn-sound-toggle" class="btn btn-secondary btn-icon" title="开启/关闭异动提示音与桌面通知">
           <span id="sound-icon">🔔</span>
@@ -240,6 +248,10 @@
             </div>
           </div>
           <div class="sort-group">
+            <button class="sort-chip quick-filter-chip" id="btn-filter-holdings" title="仅显示已填写持仓股数的标的">💼 仅持仓</button>
+            <button class="sort-chip quick-filter-chip" id="btn-filter-alerted" title="仅显示当前已触发预警阈值的标的">🚨 仅异动</button>
+            <button class="sort-chip" id="btn-toggle-all-fold" title="一键全部折叠或展开所有分组泳道">⇕ 全部折叠</button>
+            <span class="sort-divider" style="width:1px;height:14px;background:var(--border-subtle);margin:0 4px;"></span>
             <span class="sort-label">排序:</span>
             <button class="sort-chip active" data-sort="default">默认推荐</button>
             <button class="sort-chip" data-sort="pct-desc">涨幅 ↓</button>
@@ -509,12 +521,13 @@
             </select>
           </div>
 
-          <div class="form-row">
-            <label class="form-label">标的代码 <span style="color:var(--accent-red);">*</span></label>
+          <div class="form-row" style="position:relative;">
+            <label class="form-label">标的代码 / 名称 / 拼音首字母 <span style="color:var(--accent-red);">*</span></label>
             <div class="code-check-row">
-              <input type="text" id="input-code" class="form-input" placeholder="如 600519.SH, 00700.HK, 518880.SH" required autocomplete="off">
+              <input type="text" id="input-code" class="form-input" placeholder="输入代码、简称或拼音 (如 600519 / 茅台 / mt)" required autocomplete="off">
               <button type="button" id="btn-check-code" class="btn btn-secondary">检测</button>
             </div>
+            <div id="code-suggest-dropdown" class="code-suggest-dropdown" style="display:none;"></div>
             <div id="code-preview" class="preview-pill" style="display:none;"></div>
           </div>
 
@@ -821,6 +834,18 @@
           </div>
         </div>
 
+        <!-- 个人交易复盘笔记 / 买卖点逻辑 -->
+        <div class="drawer-note-section">
+          <div class="drawer-note-header">
+            <span style="font-size:11.5px; font-weight:600; color:var(--text-main);">📝 交易复盘笔记 / 买卖点逻辑</span>
+            <span id="drawer-note-status" class="drawer-note-status">已持久化至 watchlist.json</span>
+          </div>
+          <textarea id="drawer-note-input" class="drawer-note-textarea" rows="3" placeholder="记录买入逻辑、关键支撑/压力位、止盈止损计划或复盘思考..."></textarea>
+          <div class="drawer-note-actions">
+            <button type="button" id="btn-save-note" class="btn btn-primary" style="padding:4px 12px; font-size:11.5px;">💾 保存笔记</button>
+          </div>
+        </div>
+
         <!-- 实时行情指标指标卡 -->
         <div>
           <div style="font-size:11px; font-weight:600; color:var(--text-dim); margin-bottom:8px;">实时量价关键指标</div>
@@ -857,5 +882,12 @@
   <script src="echarts.min.js"></script>
   <script src="gridstack-all.js"></script>
   <script src="app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+      });
+    }
+  </script>
 </body>
 </html>

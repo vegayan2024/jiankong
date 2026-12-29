@@ -296,7 +296,8 @@ class WatchlistManager:
 
     def update_item(self, query: str, enabled: Optional[bool] = None,
                     threshold: Optional[float] = None, group: Optional[str] = None,
-                    cost_price: Optional[float] = None, shares: Optional[float] = None) -> Optional[Dict[str, Any]]:
+                    cost_price: Optional[float] = None, shares: Optional[float] = None,
+                    note: Optional[str] = None, toggle_watchlist: Optional[bool] = None) -> Optional[Dict[str, Any]]:
         """线程安全地局部更新标的字段并原子落盘。"""
         with self._lock:
             item = self.find(query)
@@ -306,8 +307,18 @@ class WatchlistManager:
                 item["enabled"] = enabled
             if threshold is not None:
                 item["alert_threshold_pct"] = threshold
-            if group is not None:
+            if toggle_watchlist:
+                cur_g = item.get("group", "自选")
+                if cur_g in ("自选", "个人自选"):
+                    prev_g = item.pop("prev_group", None)
+                    item["group"] = prev_g if prev_g else "通用资源"
+                else:
+                    item["prev_group"] = cur_g
+                    item["group"] = "自选"
+            elif group is not None:
                 item["group"] = group
+                if group not in ("自选", "个人自选"):
+                    item.pop("prev_group", None)
             if cost_price is not None:
                 if cost_price <= 0:
                     item.pop("cost_price", None)
@@ -318,6 +329,12 @@ class WatchlistManager:
                     item.pop("shares", None)
                 else:
                     item["shares"] = float(shares)
+            if note is not None:
+                clean_note = note.strip()
+                if not clean_note:
+                    item.pop("note", None)
+                else:
+                    item["note"] = clean_note
             self.save()
             return dict(item)
 
